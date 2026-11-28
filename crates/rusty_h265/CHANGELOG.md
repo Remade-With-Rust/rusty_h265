@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.8.0](https://github.com/Remade-With-Rust/rusty_h265/compare/rusty_h265-v0.7.4...rusty_h265-v0.8.0) - 2026-11-28
+
+### Added
+
+- *(decoder)* decode 4:2:2 and 4:4:4 (HEVC range extensions) ([#19](https://github.com/Remade-With-Rust/rusty_h265/pull/19))
+
 ## [0.7.4](https://github.com/Remade-With-Rust/rusty_h265/compare/rusty_h265-v0.7.3...rusty_h265-v0.7.4) - 2026-11-27
 
 ### Added
