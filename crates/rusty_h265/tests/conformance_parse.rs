@@ -1,4 +1,4 @@
-//! Phase 1 gates over the JCT-VC HEVC_v1 corpus (`hevc-vectors/`, fetched by
+//! Phase 1 gates over the JCT-VC `HEVC_v1` corpus (`hevc-vectors/`, fetched by
 //! `scripts/fetch-hevc-vectors.sh`; skipped when absent).
 //!
 //! - H1.1: every stream's VPS/SPS/PPS parse; cropped size, bit depth and
@@ -81,7 +81,7 @@ fn phase1_parse_and_dpb_dry_run() {
         let mut geom = None;
         while let Ok(f) = dec.next_frame() {
             out += 1;
-            geom.get_or_insert((f.width as u32, f.height as u32, f.bit_depth()));
+            geom.get_or_insert_with(|| (f.width as u32, f.height as u32, f.bit_depth()));
         }
         // VPSSPSPPS_A is six IDR pictures at six resolutions (176x144 …
         // 1280x720): ffprobe reports one of them and the size-derived frame

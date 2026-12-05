@@ -102,7 +102,7 @@ impl ScalingFactors {
                 }
             }
         }
-        ScalingFactors { f }
+        Self { f }
     }
 }
 
@@ -151,7 +151,7 @@ pub struct SliceDecoder<'a, const R: bool> {
     intra_split: bool,
     max_trafo_depth: u8,
     /// `IntraPredModeC` per prediction block (z order). One value for the
-    /// whole coding unit except 4:4:4 NxN, which codes four; already mapped
+    /// whole coding unit except 4:4:4 `NxN`, which codes four; already mapped
     /// through Table 8-3 in 4:2:2.
     intra_chroma_modes: [u8; 4],
     /// Whether each prediction block coded `intra_chroma_pred_mode` 4 (DM),
@@ -181,7 +181,7 @@ pub struct SliceDecoder<'a, const R: bool> {
     pub(super) intra_range: bool,
     /// Any range-extension residual tool on (`SliceDecoder::rext_residual_tools`).
     pub(super) rext_residual: bool,
-    /// `cu_chroma_qp_offset_enabled_flag` of the slice (RExt).
+    /// `cu_chroma_qp_offset_enabled_flag` of the slice (`RExt`).
     cu_chroma_qp_offset_enabled: bool,
     is_cu_chroma_qp_offset_coded: bool,
     /// `CuQpOffsetCb` / `CuQpOffsetCr`.
@@ -230,8 +230,8 @@ pub struct Ablate {
 }
 
 impl Ablate {
-    pub fn from_env() -> Ablate {
-        Ablate {
+    pub fn from_env() -> Self {
+        Self {
             mc: std::env::var_os("RH265_ABLATE_MC").is_some(),
             intra: std::env::var_os("RH265_ABLATE_INTRA").is_some(),
             residual: std::env::var_os("RH265_ABLATE_RESIDUAL").is_some(),
@@ -285,7 +285,7 @@ impl CtbDiv {
     pub(crate) fn new(d: usize) -> Self {
         debug_assert!(d > 0);
         let m = (1u128 << Self::S).div_ceil(d as u128);
-        CtbDiv { d, m: m as u64 }
+        Self { d, m: m as u64 }
     }
 
     #[inline]
@@ -324,6 +324,7 @@ pub(crate) fn wrap_qp(v: i32, qp_bd_offset: i32) -> i32 {
 }
 
 impl<'a, const R: bool> SliceDecoder<'a, R> {
+    #[allow(clippy::needless_pass_by_value)] // `SliceInputs` is a bundle of borrows; taking it by value is the constructor's contract
     pub fn new(inp: SliceInputs<'a>) -> Result<Self> {
         let sh = inp.sh;
         // Taken before `inp` is consumed below.
@@ -484,9 +485,8 @@ impl<'a, const R: bool> SliceDecoder<'a, R> {
         self.ctb_div.rem(rs) == 0 || (ts > 0 && self.tiles.tile_id[ts] != self.tiles.tile_id[self.tiles.rs_to_ts[rs - 1] as usize])
     }
 
-    /// §7.3.8.1 slice_segment_data(): decodes every CTU of the segment.
+    /// §7.3.8.1 `slice_segment_data()`: decodes every CTU of the segment.
     pub fn decode(mut self) -> Result<()> {
-        let _w = self.st.ctb_w;
         let mut rs = self.sh.segment_address as usize;
         let mut ts = self.tiles.rs_to_ts[rs] as usize;
         let wpp = self.pps.entropy_coding_sync_enabled;
@@ -594,6 +594,7 @@ impl<'a, const R: bool> SliceDecoder<'a, R> {
 
     // ---- SAO syntax (§7.3.8.3) ----
 
+    #[allow(clippy::unnecessary_wraps)] // one `Result` signature for every syntax step of the CTU decoder: its siblings can fail, and `?` composes them uniformly
     fn parse_sao(&mut self, rs: usize) -> Result<()> {
         let w = self.st.ctb_w;
         let rx = self.ctb_div.rem(rs);
@@ -649,7 +650,7 @@ impl<'a, const R: bool> SliceDecoder<'a, R> {
             // `sao_offset_abs` is truncated unary (§9.3.3.2), which is what
             // `bypass_ones` decodes: one loop-invariant setup for the run
             // instead of a fresh `scaled` shift and struct round-trip per bin.
-            for a in abs.iter_mut() {
+            for a in &mut abs {
                 *a = self.cab.bypass_ones(cmax) as i32;
             }
             // `SaoOffsetVal = offset << log2OffsetScale` (§7.4.9.3.2): the
@@ -664,7 +665,7 @@ impl<'a, const R: bool> SliceDecoder<'a, R> {
                 self.pps.log2_sao_offset_scale_chroma
             };
             if type_idx == 1 {
-                for a in abs.iter_mut() {
+                for a in &mut abs {
                     if *a != 0 && self.cab.bypass() == 1 {
                         *a = -*a;
                     }
@@ -886,7 +887,7 @@ impl<'a, const R: bool> SliceDecoder<'a, R> {
         }
         if !pcm {
             let mut rqt_root_cbf = true;
-            if !self.cu_intra && !(self.part_mode == PartMode::Part2Nx2N && merge_2nx2n) {
+            if !self.cu_intra && (self.part_mode != PartMode::Part2Nx2N || !merge_2nx2n) {
                 rqt_root_cbf = self.cab.decode(CTX_RQT_ROOT_CBF) == 1;
             }
             if rqt_root_cbf {
@@ -926,6 +927,7 @@ impl<'a, const R: bool> SliceDecoder<'a, R> {
         }
     }
 
+    #[allow(clippy::unnecessary_wraps)] // one `Result` signature for every syntax step of the CTU decoder: its siblings can fail, and `?` composes them uniformly
     fn parse_part_mode(&mut self, log2cb: usize) -> Result<PartMode> {
         if self.cab.decode(CTX_PART_MODE) == 1 {
             return Ok(PartMode::Part2Nx2N);
@@ -963,6 +965,7 @@ impl<'a, const R: bool> SliceDecoder<'a, R> {
 
     // ---- intra mode syntax (§7.3.8.5) and derivation (§8.4.2 / §8.4.3) ----
 
+    #[allow(clippy::unnecessary_wraps)] // one `Result` signature for every syntax step of the CTU decoder: its siblings can fail, and `?` composes them uniformly
     fn parse_intra_modes(&mut self, x0: usize, y0: usize, n: usize) -> Result<()> {
         let parts = if self.part_mode == PartMode::PartNxN { 4 } else { 1 };
         let pb = if parts == 4 { n / 2 } else { n };

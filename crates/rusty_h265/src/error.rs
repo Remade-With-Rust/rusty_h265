@@ -1,6 +1,6 @@
 //! The crate's error type — dependency-free, hand-rolled `Display`.
 //!
-//! `Again` / `Eof` mirror FFmpeg's `EAGAIN` / `AVERROR_EOF` control-flow
+//! `Again` / `Eof` mirror `FFmpeg`'s `EAGAIN` / `AVERROR_EOF` control-flow
 //! convention (the same contract as `rusty_vp9`): they drive the push/pull
 //! loop and are not failures.
 
@@ -20,7 +20,7 @@ pub enum Error {
     /// The bitstream is malformed or internally inconsistent.
     InvalidData(String),
     /// The input is valid but uses a feature outside this decoder's scope
-    /// (RExt / SCC / multi-layer profiles are parsed and refused by name).
+    /// (`RExt` / SCC / multi-layer profiles are parsed and refused by name).
     Unsupported(String),
 }
 
@@ -35,23 +35,23 @@ impl Error {
     #[cold]
     #[inline(never)]
     pub fn invalid(msg: impl Into<String>) -> Self {
-        Error::InvalidData(msg.into())
+        Self::InvalidData(msg.into())
     }
     #[cold]
     #[inline(never)]
     pub fn unsupported(msg: impl Into<String>) -> Self {
-        Error::Unsupported(msg.into())
+        Self::Unsupported(msg.into())
     }
 }
 
 impl std::fmt::Display for Error {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            Error::Unimplemented(what) => write!(f, "not yet implemented: {what}"),
-            Error::Eof => write!(f, "end of stream"),
-            Error::Again => write!(f, "more input required"),
-            Error::InvalidData(msg) => write!(f, "invalid data: {msg}"),
-            Error::Unsupported(msg) => write!(f, "unsupported: {msg}"),
+            Self::Unimplemented(what) => write!(f, "not yet implemented: {what}"),
+            Self::Eof => write!(f, "end of stream"),
+            Self::Again => write!(f, "more input required"),
+            Self::InvalidData(msg) => write!(f, "invalid data: {msg}"),
+            Self::Unsupported(msg) => write!(f, "unsupported: {msg}"),
         }
     }
 }
@@ -60,6 +60,6 @@ impl std::error::Error for Error {}
 
 impl From<crate::bits::OutOfData> for Error {
     fn from(_: crate::bits::OutOfData) -> Self {
-        Error::InvalidData("bit reader ran out of data".into())
+        Self::InvalidData("bit reader ran out of data".into())
     }
 }

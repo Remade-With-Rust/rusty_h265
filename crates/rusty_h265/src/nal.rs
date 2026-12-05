@@ -56,7 +56,10 @@ pub enum NalType {
 
 impl NalType {
     pub fn from_id(v: u8) -> Self {
-        use NalType::*;
+        use NalType::{
+            Aud, BlaNLp, BlaWLp, BlaWRadl, CraNut, Eob, Eos, Fd, IdrNLp, IdrWRadl, Other, Pps, PrefixSei, RadlN, RadlR, RaslN, RaslR, RsvIrapVcl22, RsvIrapVcl23, RsvVcl24, RsvVcl25, RsvVcl26,
+            RsvVcl27, RsvVcl28, RsvVcl29, RsvVcl30, RsvVcl31, RsvVclN10, RsvVclN12, RsvVclN14, RsvVclR11, RsvVclR13, RsvVclR15, Sps, StsaN, StsaR, SuffixSei, TrailN, TrailR, TsaN, TsaR, Vps,
+        };
         match v & 0x3f {
             0 => TrailN,
             1 => TrailR,
@@ -105,14 +108,17 @@ impl NalType {
 
     pub fn id(self) -> u8 {
         match self {
-            NalType::Other(v) => v,
+            Self::Other(v) => v,
             // SAFETY-free: every unit variant carries its discriminant.
             t => t.discriminant(),
         }
     }
 
     fn discriminant(self) -> u8 {
-        use NalType::*;
+        use NalType::{
+            Aud, BlaNLp, BlaWLp, BlaWRadl, CraNut, Eob, Eos, Fd, IdrNLp, IdrWRadl, Other, Pps, PrefixSei, RadlN, RadlR, RaslN, RaslR, RsvIrapVcl22, RsvIrapVcl23, RsvVcl24, RsvVcl25, RsvVcl26,
+            RsvVcl27, RsvVcl28, RsvVcl29, RsvVcl30, RsvVcl31, RsvVclN10, RsvVclN12, RsvVclN14, RsvVclR11, RsvVclR13, RsvVclR15, Sps, StsaN, StsaR, SuffixSei, TrailN, TrailR, TsaN, TsaR, Vps,
+        };
         match self {
             TrailN => 0,
             TrailR => 1,
@@ -170,23 +176,23 @@ impl NalType {
     }
 
     pub fn is_idr(self) -> bool {
-        matches!(self, NalType::IdrWRadl | NalType::IdrNLp)
+        matches!(self, Self::IdrWRadl | Self::IdrNLp)
     }
 
     pub fn is_bla(self) -> bool {
-        matches!(self, NalType::BlaWLp | NalType::BlaWRadl | NalType::BlaNLp)
+        matches!(self, Self::BlaWLp | Self::BlaWRadl | Self::BlaNLp)
     }
 
     pub fn is_cra(self) -> bool {
-        self == NalType::CraNut
+        self == Self::CraNut
     }
 
     pub fn is_rasl(self) -> bool {
-        matches!(self, NalType::RaslN | NalType::RaslR)
+        matches!(self, Self::RaslN | Self::RaslR)
     }
 
     pub fn is_radl(self) -> bool {
-        matches!(self, NalType::RadlN | NalType::RadlR)
+        matches!(self, Self::RadlN | Self::RadlR)
     }
 
     /// Sub-layer non-reference picture (§3.135): an even VCL type ≤ 14.
@@ -217,7 +223,7 @@ impl NalHeader {
         if tid_plus1 == 0 {
             return None;
         }
-        Some(NalHeader {
+        Some(Self {
             nal_type: NalType::from_id((b0 >> 1) & 0x3f),
             layer_id: ((b0 & 1) << 5) | (b1 >> 3),
             temporal_id: tid_plus1 - 1,
@@ -260,6 +266,7 @@ pub fn unescape(ebsp: &[u8]) -> Rbsp {
         if zeros == 0 {
             let mut j = i;
             while let Some(w) = ebsp.get(j..j + 8) {
+                // Cannot fail: `get(j..j + 8)` returned exactly eight bytes.
                 let x = u64::from_le_bytes(w.try_into().unwrap());
                 if (x.wrapping_sub(0x0101_0101_0101_0101) & !x & 0x8080_8080_8080_8080) != 0 {
                     break;
@@ -319,6 +326,7 @@ pub fn split_annex_b(stream: &[u8]) -> Vec<&[u8]> {
         if w[0] != 0 {
             let mut j = i;
             while let Some(q) = stream.get(j..j + 8) {
+                // Cannot fail: `get(j..j + 8)` returned exactly eight bytes.
                 let x = u64::from_le_bytes(q.try_into().unwrap());
                 if (x.wrapping_sub(0x0101_0101_0101_0101) & !x & 0x8080_8080_8080_8080) != 0 {
                     break;

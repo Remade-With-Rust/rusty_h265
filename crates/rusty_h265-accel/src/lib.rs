@@ -10,7 +10,7 @@
 //!
 //! - `*_scalar` — plain safe Rust. **The oracle and the fallback**, compiled on
 //!   every target, and the only implementation when the `simd` feature is off.
-//! - `*_sse2` / `*_avx2` (x86_64), `*_neon` (aarch64) — the twins. SSE2 and
+//! - `*_sse2` / `*_avx2` (`x86_64`), `*_neon` (aarch64) — the twins. SSE2 and
 //!   NEON are *baseline* on their architectures, so they need no runtime
 //!   detection and no second code path production might never run; AVX2 is
 //!   detected once and cached.
@@ -99,16 +99,14 @@ mod detect {
             Ok("scalar") => {
                 panic!("RH265_ISA=scalar does not select the scalar kernels -- level 0 is the SSE2 rung.                  Build with --no-default-features for a genuinely scalar decoder.")
             }
-            Ok("baseline") | Ok("sse2") => 0,
+            Ok("baseline" | "sse2") => 0,
             Ok("sse41") => 1,
             _ => 2,
         };
         let have = if std::is_x86_feature_detected!("avx2") {
             2
-        } else if std::is_x86_feature_detected!("sse4.1") {
-            1
         } else {
-            0
+            u8::from(std::is_x86_feature_detected!("sse4.1"))
         };
         let forced = FORCED.load(Ordering::Relaxed);
         have.min(cap).min(if forced == u8::MAX { u8::MAX } else { forced })
@@ -182,6 +180,30 @@ pub fn force_isa(cap: Isa) {
         Isa::Avx2 => 2,
     });
     let _ = cap;
+}
+
+/// The slice length a `rows x w` block at `stride` needs -- the index of its
+/// last element plus one -- or `None` when the block is empty or the
+/// arithmetic overflows `usize`.
+///
+/// Every dispatcher's bounds proof goes through this (or [`fits`]) rather than
+/// writing `stride * (h - 1) + w` inline. That expression is evaluated in
+/// release builds without overflow checks, so a hostile stride or a zero
+/// height wraps it to a small number, the length check passes, and a SIMD
+/// kernel walks a raw pointer off the slice -- from a safe `pub fn`. The
+/// decoder never passes such geometry; a downstream caller of this crate can.
+#[inline]
+pub(crate) fn span(stride: usize, rows: usize, w: usize) -> Option<usize> {
+    if rows == 0 || w == 0 {
+        return None;
+    }
+    (rows - 1).checked_mul(stride)?.checked_add(w)
+}
+
+/// `len` covers a `rows x w` block at `stride` (see [`span`]).
+#[inline]
+pub(crate) fn fits(len: usize, stride: usize, rows: usize, w: usize) -> bool {
+    matches!(span(stride, rows, w), Some(n) if n <= len)
 }
 
 /// One line for a benchmark's method output, and for the reachability census:

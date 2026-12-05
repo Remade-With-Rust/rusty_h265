@@ -3,7 +3,7 @@
 //! `st_ref_pic_set` (§7.3.7) and the VUI/HRD skip (Annex E).
 //!
 //! Everything a later stage needs is derived here once (CTB geometry, tile
-//! boundaries, CtbAddrRsToTs, scaling factors) so the slice decoder reads
+//! boundaries, `CtbAddrRsToTs`, scaling factors) so the slice decoder reads
 //! fields, never recomputes them.
 
 use crate::bits::BitReader;
@@ -279,7 +279,7 @@ impl Default for ScalingList {
                 lists[size_id][matrix_id] = if matrix_id < 3 { DEFAULT_SCALING_INTRA } else { DEFAULT_SCALING_INTER };
             }
         }
-        ScalingList { lists, dc: [[16; 6]; 2] }
+        Self { lists, dc: [[16; 6]; 2] }
     }
 }
 
@@ -487,7 +487,7 @@ fn parse_vui(r: &mut BitReader, max_sub_layers_minus1: u32) -> Result<Vui> {
     r.read_flag()?; // field_seq_flag
     r.read_flag()?; // frame_field_info_present_flag
     if r.read_flag()? {
-        for o in v.def_disp_win.iter_mut() {
+        for o in &mut v.def_disp_win {
             *o = r.read_ue()?;
         }
     }
@@ -516,7 +516,7 @@ fn parse_vui(r: &mut BitReader, max_sub_layers_minus1: u32) -> Result<Vui> {
     Ok(v)
 }
 
-/// `sps_range_extension()` (§7.3.2.2.2): the RExt coding tools.
+/// `sps_range_extension()` (§7.3.2.2.2): the `RExt` coding tools.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct SpsRangeExt {
     pub transform_skip_rotation: bool,
@@ -633,7 +633,7 @@ pub fn parse_sps(rbsp: &[u8]) -> Result<Sps> {
         return Err(Error::invalid("zero picture size"));
     }
     if r.read_flag()? {
-        for o in s.conf_win.iter_mut() {
+        for o in &mut s.conf_win {
             *o = r.read_ue_max(16888)?;
         }
     }
@@ -930,7 +930,7 @@ pub struct TileLayout {
 }
 
 impl TileLayout {
-    pub fn new(sps: &Sps, pps: &Pps) -> Result<TileLayout> {
+    pub fn new(sps: &Sps, pps: &Pps) -> Result<Self> {
         let cols = pps.num_tile_columns;
         let rows = pps.num_tile_rows;
         let w = sps.pic_width_in_ctbs;
@@ -1010,7 +1010,7 @@ impl TileLayout {
                 tid += 1;
             }
         }
-        Ok(TileLayout {
+        Ok(Self {
             col_bd,
             row_bd,
             rs_to_ts,

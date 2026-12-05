@@ -1,4 +1,4 @@
-//! The standing pixel gate: decode every JCT-VC HEVC_v1 conformance stream
+//! The standing pixel gate: decode every JCT-VC `HEVC_v1` conformance stream
 //! in process and compare the whole decoded YUV with the published md5, plus
 //! the decoded-picture-hash SEI of every picture.
 //!

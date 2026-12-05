@@ -54,6 +54,7 @@ pub struct Cell {
     pub ct_depth: u8,
     pub filter_bypass: u8,
     pub nz: u8,
+    #[allow(clippy::pub_underscore_fields)] // explicit padding: keeps the per-4x4 record at a fixed 10-byte layout
     pub _pad: [u8; 2],
 }
 
@@ -173,7 +174,7 @@ pub struct SeqTables {
 }
 
 impl SeqTables {
-    pub fn build(sps: &Sps, tiles: &TileLayout) -> SeqTables {
+    pub fn build(sps: &Sps, tiles: &TileLayout) -> Self {
         let w4 = (sps.width as usize).div_ceil(4);
         let h4 = (sps.height as usize).div_ceil(4);
         let log2_ctb = sps.log2_ctb_size as usize;
@@ -203,7 +204,7 @@ impl SeqTables {
         for (rs, t) in tile_id.iter_mut().enumerate() {
             *t = tiles.tile_id[tiles.rs_to_ts[rs] as usize];
         }
-        SeqTables {
+        Self {
             zs: zs.into(),
             tile_id: tile_id.into(),
             key: (w4, h4, log2_ctb, ctb_w, tiles.rs_to_ts.clone(), tiles.tile_id.clone()),
@@ -280,7 +281,7 @@ impl PicState {
         let n4 = w4 * h4;
         let nctb = ctb_w * ctb_h;
         let (zs, tile_id) = (std::sync::Arc::clone(&t.zs), std::sync::Arc::clone(&t.tile_id));
-        PicState {
+        Self {
             width,
             height,
             w4,

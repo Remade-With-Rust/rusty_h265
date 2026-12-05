@@ -17,7 +17,7 @@ pub struct Plane {
 
 impl Plane {
     pub fn new(width: usize, height: usize) -> Self {
-        Plane {
+        Self {
             width,
             height,
             stride: width,
@@ -105,7 +105,7 @@ impl Picture {
             2 => (width.div_ceil(2), height),
             _ => (width, height),
         };
-        Picture {
+        Self {
             planes: [Plane::new(width, height), Plane::new(cw, ch), Plane::new(cw, ch)],
             bit_depth_luma,
             bit_depth_chroma,

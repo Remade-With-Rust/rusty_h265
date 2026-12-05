@@ -80,7 +80,7 @@ pub const CTX_EXPLICIT_RDPCM_DIR: usize = 161; // 2 (luma, chroma)
 pub const CTX_LOG2_RES_SCALE_ABS: usize = 163; // 8 (4 per chroma component)
 pub const CTX_RES_SCALE_SIGN: usize = 171; // 2 (per chroma component)
 pub const NUM_CTX: usize = 173;
-/// `StatCoeff[0..4]` of persistent Rice adaptation (RExt) live in the
+/// `StatCoeff[0..4]` of persistent Rice adaptation (`RExt`) live in the
 /// context array's padding, so the WPP and dependent-slice storage and
 /// synchronisation (§9.3.2.3/9.3.2.4) carry them with the models, and
 /// `Contexts::init` resets them to 0, as the spec requires.
@@ -283,7 +283,7 @@ impl Contexts {
             let pre = (((m * q) >> 4) + n).clamp(1, 126);
             *c = if pre <= 63 { ((63 - pre) as u8) << 1 } else { (((pre - 64) as u8) << 1) | 1 };
         }
-        Contexts(ctx)
+        Self(ctx)
     }
 }
 
@@ -392,7 +392,10 @@ impl<'a> Cabac<'a> {
     /// `low` is a parameter because the bypass runs below hold it in a
     /// register rather than in the struct.
     #[inline(always)]
+    // Without `cabac-trace` the body compiles away; the signature stays so
+    // every call site is the same in both builds.
     #[allow(unused_variables)]
+    #[cfg_attr(not(feature = "cabac-trace"), allow(clippy::unused_self, clippy::needless_pass_by_ref_mut))]
     fn tr(&mut self, kind: &str, low: u64) {
         #[cfg(feature = "cabac-trace")]
         if self.trace {
@@ -506,7 +509,7 @@ impl<'a> Cabac<'a> {
 
     /// Bypass bins until one decodes 0, or until `max` of them decode 1;
     /// returns how many 1s. This is the unary prefix of
-    /// `coeff_abs_level_remaining` (§9.3.3.11) and of EGk, which between them
+    /// `coeff_abs_level_remaining` (§9.3.3.11) and of `EGk`, which between them
     /// are most of the bypass population on coefficient-heavy content.
     ///
     /// Same loop-invariant treatment as [`bypass_bits`]. The compare stays a
@@ -578,7 +581,7 @@ mod tests {
 
     #[test]
     fn table_sizes() {
-        for t in INIT_VALUES.iter() {
+        for t in &INIT_VALUES {
             assert_eq!(t.len(), NUM_CTX);
         }
         assert_eq!(RANGE_LPS[63], [2, 2, 2, 2]);

@@ -20,7 +20,7 @@ fn use_kernels() -> bool {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct PredFilters {
     /// §8.4.4.2.3 reference smoothing: luma, and chroma in 4:4:4; off under
-    /// `intra_smoothing_disabled_flag` (RExt).
+    /// `intra_smoothing_disabled_flag` (`RExt`).
     pub smooth: bool,
     /// The 32x32 bilinear form of it (`strong_intra_smoothing_enabled_flag`,
     /// luma only).
@@ -32,10 +32,10 @@ pub struct PredFilters {
 impl PredFilters {
     /// Version 1 luma: smoothing and boundary filters, `strong` as signalled.
     pub const fn luma(strong: bool) -> Self {
-        PredFilters { smooth: true, strong, edge: true }
+        Self { smooth: true, strong, edge: true }
     }
     /// Version 1 (4:2:0) chroma: none of them.
-    pub const CHROMA: Self = PredFilters {
+    pub const CHROMA: Self = Self {
         smooth: false,
         strong: false,
         edge: false,
@@ -72,7 +72,7 @@ pub struct RefSamples {
 
 impl RefSamples {
     pub fn new() -> Self {
-        RefSamples {
+        Self {
             left: [0; 64],
             top: [0; 64],
             corner: 0,
@@ -249,7 +249,7 @@ impl RefSamples {
         // `copy_from_slice` calls per filtered block plus the second write pass,
         // and two 128-byte arrays from this struct.
         let corner_u = corner as u16;
-        let RefSamples { left, top, .. } = self;
+        let Self { left, top, .. } = self;
         let new_corner = ((left[0] as i32 + 2 * corner + top[0] as i32 + 2) >> 2) as u16;
         // `p[-1]` is the corner for both runs.
         let (mut lp, mut tp) = (corner_u, corner_u);

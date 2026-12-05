@@ -1,15 +1,15 @@
-//! 4:2:2 and 4:4:4 decode, gated bit-exact against FFmpeg 9.1.
+//! 4:2:2 and 4:4:4 decode, gated bit-exact against `FFmpeg` 9.1.
 //!
-//! Each fixture is a small libx265 stream (the five newest encode FFmpeg's
-//! synthetic `testsrc2` / `mandelbrot` sources); the expected md5 is of FFmpeg's
+//! Each fixture is a small libx265 stream (the five newest encode `FFmpeg`'s
+//! synthetic `testsrc2` / `mandelbrot` sources); the expected md5 is of `FFmpeg`'s
 //! `-pix_fmt yuv422p` / `yuv444p[10le|12le]` output over the whole stream,
 //! which is the layout `Frame::write_yuv` writes. All but the two oldest
 //! fixtures also carry an MD5 decoded-picture-hash SEI per picture (x265
-//! `hash=1`), which the decoder checks independently of FFmpeg.
+//! `hash=1`), which the decoder checks independently of `FFmpeg`.
 //!
 //! The full corpus (78 libx265 streams: intra/inter, QP 4..51, WPP, slices,
 //! deblocking and SAO on/off, transform skip, constrained intra, scaling
-//! lists, lossless, odd sizes, 8/10/12 bit) and the JCT-VC RExt conformance
+//! lists, lossless, odd sizes, 8/10/12 bit) and the JCT-VC `RExt` conformance
 //! streams are described in the PR that added this; these are members of it.
 
 use rusty_h265::md5::Md5;

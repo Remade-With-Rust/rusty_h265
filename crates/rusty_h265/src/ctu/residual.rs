@@ -28,7 +28,7 @@ struct RextResidual {
 }
 
 impl RextResidual {
-    const NONE: Self = RextResidual {
+    const NONE: Self = Self {
         rdpcm: None,
         ts_ctx: false,
         rotate: false,
@@ -48,7 +48,7 @@ pub(super) struct Untransformed {
     pub rdpcm: Option<bool>,
 }
 
-impl<'a, const R: bool> SliceDecoder<'a, R> {
+impl<const R: bool> SliceDecoder<'_, R> {
     /// `parent_cbf_cb` / `parent_cbf_cr` are bit sets: bit 0 is the flag of
     /// the (upper) chroma block, bit 1 the lower one that only 4:2:2 codes.
     #[allow(clippy::too_many_arguments)]
@@ -92,19 +92,18 @@ impl<'a, const R: bool> SliceDecoder<'a, R> {
         }
         let mut cbf_luma = true;
         if self.cu_intra || depth != 0 || cbf_cb != 0 || cbf_cr != 0 {
-            cbf_luma = self.cab.decode(CTX_CBF_LUMA + if depth == 0 { 1 } else { 0 }) == 1;
+            cbf_luma = self.cab.decode(CTX_CBF_LUMA + usize::from(depth == 0)) == 1;
         }
         self.transform_unit(x0, y0, xbase, ybase, log2, blk_idx, cbf_luma, cbf_cb, cbf_cr)
     }
 
-    #[allow(clippy::too_many_arguments)]
     fn transform_unit(&mut self, x0: usize, y0: usize, xbase: usize, ybase: usize, log2: usize, blk_idx: usize, cbf_luma: bool, cbf_cb: u8, cbf_cr: u8) -> Result<()> {
         let n = 1usize << log2;
         let cbf_chroma = cbf_cb != 0 || cbf_cr != 0;
         if (cbf_luma || cbf_chroma) && self.pps.cu_qp_delta_enabled && !self.is_cu_qp_delta_coded {
             // cu_qp_delta_abs: prefix TU cMax 5 (ctx 0 then 1), suffix EG0.
             let mut v = 0u32;
-            while v < 5 && self.cab.decode(CTX_CU_QP_DELTA + if v == 0 { 0 } else { 1 }) == 1 {
+            while v < 5 && self.cab.decode(CTX_CU_QP_DELTA + usize::from(v != 0)) == 1 {
                 v += 1;
             }
             if v == 5 {
@@ -194,7 +193,7 @@ impl<'a, const R: bool> SliceDecoder<'a, R> {
     /// (explicit `explicit_rdpcm_flag`/`_dir_flag` in inter units, §7.3.8.11;
     /// implicit in intra units predicted purely horizontally or vertically,
     /// §8.6.8), the single significance context of
-    /// `transform_skip_context_enabled_flag`, rotation, and the StatCoeff slot
+    /// `transform_skip_context_enabled_flag`, rotation, and the `StatCoeff` slot
     /// of persistent Rice adaptation (sbType, §9.3.3.11).
     #[cold]
     #[inline(never)]
@@ -375,7 +374,7 @@ impl<'a, const R: bool> SliceDecoder<'a, R> {
             (sx, sy, pf)
         } else {
             // `pf` is unused here: the version-1 call below decides by `c`.
-            let ss = if c > 0 { 1 } else { 0 };
+            let ss = usize::from(c > 0);
             (ss, ss, intra::PredFilters::CHROMA)
         };
         let xl = (xb << sx) as i32;
@@ -591,7 +590,7 @@ impl<'a, const R: bool> SliceDecoder<'a, R> {
         let bypass = self.cu_transquant_bypass;
         let mut transform_skip = false;
         if self.pps.transform_skip_enabled && !bypass && log2 <= self.pps.log2_max_transform_skip_block_size as usize {
-            transform_skip = cab.decode(CTX_TRANSFORM_SKIP + if c_idx > 0 { 1 } else { 0 }) == 1;
+            transform_skip = cab.decode(CTX_TRANSFORM_SKIP + usize::from(c_idx > 0)) == 1;
         }
         // The range-extension residual tools, all behind one per-slice flag
         // so a stream without them pays a single predictable branch.
@@ -633,10 +632,8 @@ impl<'a, const R: bool> SliceDecoder<'a, R> {
         let scan_idx = if self.cu_intra && (log2 == 2 || (log2 == 3 && (c_idx == 0 || (R && self.cat == 3)))) {
             if (6..=14).contains(&pred_mode_intra) {
                 2
-            } else if (22..=30).contains(&pred_mode_intra) {
-                1
             } else {
-                0
+                usize::from((22..=30).contains(&pred_mode_intra))
             }
         } else {
             0
@@ -842,7 +839,7 @@ impl<'a, const R: bool> SliceDecoder<'a, R> {
                 continue;
             }
             // coeff_abs_level_greater1_flag (§9.3.4.2.6)
-            let ctx_set = (if i == 0 || c_idx > 0 { 0 } else { 2 }) + if c1 == 0 { 1 } else { 0 };
+            let ctx_set = (if i == 0 || c_idx > 0 { 0 } else { 2 }) + usize::from(c1 == 0);
             c1 = 1;
             // A 16-bit set instead of a 16-byte array, cleared and written per
             // sub-block.
@@ -984,6 +981,7 @@ impl<'a, const R: bool> SliceDecoder<'a, R> {
 
     /// §8.6.2–8.6.4 on `self.coeffs`, then adds the residual to the picture.
     #[allow(clippy::too_many_arguments)]
+    #[allow(clippy::unnecessary_wraps)] // one `Result` signature for every syntax step of the CTU decoder: its siblings can fail, and `?` composes them uniformly
     fn reconstruct_residual(&mut self, x0: usize, y0: usize, log2: usize, c_idx: usize, transform_skip: bool, nz_w: usize, nz_h: usize, dc: Option<u16>, ut: Untransformed) -> Result<()> {
         crate::prof_scope!(crate::prof::Stage::Transform);
         if self.ablate.residual {

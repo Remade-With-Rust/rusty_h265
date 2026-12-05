@@ -1,14 +1,14 @@
-//! **rusty_h265** — a pure-Rust HEVC / H.265 video decoder, no C, no FFI.
+//! **`rusty_h265`** — a pure-Rust HEVC / H.265 video decoder, no C, no FFI.
 //!
 //! Written from ITU-T H.265 (with the JCT-VC HM reference decoder as the
-//! transcribable source) and gated on the JCT-VC HEVC_v1 and RExt conformance
+//! transcribable source) and gated on the JCT-VC `HEVC_v1` and `RExt` conformance
 //! suites. Scope: Main, Main 10, Main Still Picture and the format range
 //! extensions — 4:0:0, 4:2:0, 4:2:2 and 4:4:4 at 8 to 12 bit, with the
 //! range-extension coding tools. Bit depths above 12, CABAC bypass alignment,
 //! separate colour planes, screen content coding and layered profiles are
 //! parsed and refused with a named [`Error::Unsupported`].
 //!
-//! The push/pull API mirrors FFmpeg's send/receive convention:
+//! The push/pull API mirrors `FFmpeg`'s send/receive convention:
 //! [`Error::Again`] means "feed more input", [`Error::Eof`] means "drained".
 //!
 //! ```no_run
@@ -68,7 +68,7 @@ pub mod tables;
 /// The kernel layer: instruction-set choice, and the deployment census.
 pub use rusty_h265_accel as accel;
 
-pub use decoder::{Decoder, Stats};
+pub use decoder::{Decoder, Stats, DEFAULT_MAX_LUMA_SAMPLES};
 pub use frame::{Frame, Picture, Plane};
 
 #[cfg(test)]

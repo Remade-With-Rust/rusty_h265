@@ -26,7 +26,7 @@ struct Cands<T: Copy + Default, const N: usize> {
 
 impl<T: Copy + Default, const N: usize> Cands<T, N> {
     fn new() -> Self {
-        Cands { buf: [T::default(); N], len: 0 }
+        Self { buf: [T::default(); N], len: 0 }
     }
 
     fn push(&mut self, v: T) {
@@ -64,13 +64,13 @@ pub struct PuMv {
 
 impl PuMv {
     fn from_motion(m: &Motion) -> Self {
-        PuMv {
+        Self {
             mv: [[m.mv[0][0] as i32, m.mv[0][1] as i32], [m.mv[1][0] as i32, m.mv[1][1] as i32]],
             ref_idx: [m.ref_idx[0] as i32, m.ref_idx[1] as i32],
             flags: m.pred_flags,
         }
     }
-    fn same(&self, o: &PuMv) -> bool {
+    fn same(&self, o: &Self) -> bool {
         if self.flags != o.flags {
             return false;
         }
@@ -105,7 +105,7 @@ const fn build_tx() -> [i32; 256] {
     let mut i = 0;
     while i < 256 {
         let td = i as i32 - 128;
-        t[i] = if td == 0 { 0 } else { (16384 + (if td < 0 { -td } else { td } >> 1)) / td };
+        t[i] = if td == 0 { 0 } else { (16384 + (td.abs() >> 1)) / td };
         i += 1;
     }
     t
@@ -185,7 +185,7 @@ fn neutral_weights(t: &PredWeightTable, pu: &PuMv, used: [bool; 2], c: usize, of
     true
 }
 
-impl<'a, const R: bool> SliceDecoder<'a, R> {
+impl<const R: bool> SliceDecoder<'_, R> {
     /// Parses and predicts every PU of an inter CU. Returns `merge_flag` of a 2N×2N PU.
     pub(super) fn inter_prediction_units(&mut self, x0: usize, y0: usize, n: usize, depth: u8) -> Result<bool> {
         let h = n / 2;
@@ -243,7 +243,7 @@ impl<'a, const R: bool> SliceDecoder<'a, R> {
         Ok(merge && self.part_mode == PartMode::Part2Nx2N)
     }
 
-    /// §7.3.8.6 prediction_unit() + §8.5.3 decoding: returns `merge_flag`.
+    /// §7.3.8.6 `prediction_unit()` + §8.5.3 decoding: returns `merge_flag`.
     #[allow(clippy::too_many_arguments)]
     pub(super) fn prediction_unit(&mut self, xcb: usize, ycb: usize, ncb: usize, xp: usize, yp: usize, w: usize, h: usize, part_idx: usize, depth: u8, skip: bool) -> Result<bool> {
         crate::prof_scope!(crate::prof::Stage::Inter);
@@ -337,7 +337,7 @@ impl<'a, const R: bool> SliceDecoder<'a, R> {
         Ok(merge)
     }
 
-    /// §7.3.8.9 mvd_coding().
+    /// §7.3.8.9 `mvd_coding()`.
     fn mvd_coding(&mut self) -> Result<[i32; 2]> {
         let gt0 = [self.cab.decode(CTX_MVD_GT0) == 1, self.cab.decode(CTX_MVD_GT0) == 1];
         let mut gt1 = [false; 2];
@@ -402,6 +402,7 @@ impl<'a, const R: bool> SliceDecoder<'a, R> {
 
     /// §8.5.3.2.2–8.5.3.2.5: the merge candidate at `merge_idx`.
     #[allow(clippy::too_many_arguments)]
+    #[allow(clippy::needless_pass_by_ref_mut)] // `&mut self` keeps one borrow shape across the inter syntax steps, most of which mutate
     fn merge_motion(&mut self, xcb: usize, ycb: usize, ncb: usize, xp0: usize, yp0: usize, w0: usize, h0: usize, part_idx0: usize, merge_idx: usize) -> Result<PuMv> {
         let plevel = self.pps.log2_parallel_merge_level as usize;
         let (xp, yp, w, h, part_idx) = if plevel > 2 && ncb == 8 { (xcb, ycb, ncb, ncb, 0) } else { (xp0, yp0, w0, h0, part_idx0) };
@@ -579,13 +580,7 @@ impl<'a, const R: bool> SliceDecoder<'a, R> {
         } else if m.pred_flags & 2 == 0 {
             (m.mv[0], m.ref_poc[0], m.ref_lt & 1 != 0)
         } else {
-            let n = if self.no_backward_pred {
-                lx
-            } else if self.sh.collocated_from_l0 {
-                1
-            } else {
-                0
-            };
+            let n = if self.no_backward_pred { lx } else { usize::from(self.sh.collocated_from_l0) };
             (m.mv[n], m.ref_poc[n], m.ref_lt & (1 << n) != 0)
         };
         let target = if lx == 0 { &self.refs.l0[ref_idx as usize] } else { &self.refs.l1[ref_idx as usize] };
@@ -725,6 +720,7 @@ impl<'a, const R: bool> SliceDecoder<'a, R> {
     /// overwhelming majority of blocks), and copies an edge-extended footprint
     /// into scratch when it is not (§8.5.3.3.2's coordinate clipping).
     /// `RANGE`: the picture is 4:2:2 or 4:4:4.
+    #[allow(clippy::unnecessary_wraps)] // one `Result` signature for every syntax step of the CTU decoder: its siblings can fail, and `?` composes them uniformly
     fn motion_compensate<const RANGE: bool>(&mut self, xp: usize, yp: usize, w: usize, h: usize, pu: &PuMv) -> Result<()> {
         crate::prof_scope!(crate::prof::Stage::Mc);
         if self.ablate.mc {
@@ -736,7 +732,7 @@ impl<'a, const R: bool> SliceDecoder<'a, R> {
         let sh = self.sh;
         let sps = self.sps;
         let scratch = &mut self.scratch;
-        let pic = &mut self.pic;
+        let pic = &mut *self.pic;
 
         let weights = sh.pred_weight.as_ref();
         // Each list's reference picture, resolved once for the whole unit. It
@@ -774,7 +770,7 @@ impl<'a, const R: bool> SliceDecoder<'a, R> {
         let ncomp = if self.chroma { 3 } else { 1 };
         for c in 0..ncomp {
             if c != 2 {
-                let ss = if c == 0 { 0 } else { 1 };
+                let ss = usize::from(c != 0);
                 // log2 SubWidthC/SubHeightC. `RANGE` (4:2:2 / 4:4:4) reads
                 // them from the SPS; otherwise this folds to `ss` and the
                 // 4:2:0 instantiation is the version-1 code.
@@ -849,6 +845,8 @@ impl<'a, const R: bool> SliceDecoder<'a, R> {
                     let half = q0.len() / 2;
                     let (p0b, p0r) = q0.split_at_mut(half);
                     let (p1b, p1r) = q1.split_at_mut(half);
+                    // Cannot fail: called only for the lists `pu.flags` marks as
+                    // used, and `rp[l]` was resolved above for exactly those.
                     let planes = |l: usize| &rp[l].expect("list resolved").pic.planes;
                     macro_rules! src2 {
                         ($l:expr) => {
@@ -890,7 +888,7 @@ impl<'a, const R: bool> SliceDecoder<'a, R> {
                             }
                         },
                         _ => {
-                            let l = if used[0] { 0 } else { 1 };
+                            let l = usize::from(!used[0]);
                             match fp[l] {
                                 Some((o, s)) => {
                                     let a = planes(l);
@@ -948,6 +946,7 @@ impl<'a, const R: bool> SliceDecoder<'a, R> {
             // edge-extended copy in `pad` otherwise.
             let McScratch { pred, tmp, pad } = scratch;
             let interp = |l: usize, dst_pred: &mut [i16], pad: &mut Vec<u16>, tmp: &mut Vec<i16>, out: accel::mc::Out<'_>| {
+                // Cannot fail: only invoked for the lists `pu.flags` uses (see `rp`).
                 let r = rp[l].expect("list resolved");
                 let plane = &r.pic.planes[c];
                 // `geo[l]` already holds this: the old shape recomputed the
@@ -980,12 +979,13 @@ impl<'a, const R: bool> SliceDecoder<'a, R> {
             let stride = plane.stride;
             let off = yb * stride + xb;
             let dst = &mut plane.data[off..];
+            // Cannot fail: only invoked for the lists `pu.flags` uses (see `rp`).
             let refp = |l: usize| -> &[u16] { &rp[l].unwrap().pic.planes[c].data };
             let (p0, p1) = pred.split_at_mut(1);
             let (p0, p1) = (&mut p0[0], &mut p1[0]);
             match (used[0], used[1], weights) {
                 (true, false, None) | (false, true, None) => {
-                    let l = if used[0] { 0 } else { 1 };
+                    let l = usize::from(!used[0]);
                     match fp[l] {
                         Some((o, ss2)) => accel::pixel::copy_block(dst, stride, &refp(l)[o..], ss2, bw, bh),
                         // `put_uni`, fused into the final filter pass.

@@ -203,6 +203,7 @@ fn deblock(planes: &mut [Plane; 3], st: &PicState, sps: &Sps, pps: &Pps) {
                 // every position one byte at a time -- 34.6 M visits a clip
                 // for 4 M filtered segments. `xstep` is 1 or 2 and 8 is a
                 // multiple of both, so the parity of `x4` survives the jump.
+                // Cannot fail: the slice is exactly eight bytes.
                 if x4 + 8 <= w4 && u64::from_ne_bytes(row_bs[x4..x4 + 8].try_into().unwrap()) == 0 {
                     x4 += 8;
                     continue;

@@ -244,7 +244,7 @@ pub fn inverse_transform(d: &mut [i32], tmp: &mut [i32], n: usize, nz_w: usize, 
         TransformKind::Skip => {
             let ts = 5 + n.trailing_zeros();
             let add = 1i64 << (bd_shift - 1);
-            for v in d[..n * n].iter_mut() {
+            for v in &mut d[..n * n] {
                 *v = ((((*v as i64) << ts) + add) >> bd_shift) as i32;
             }
         }

@@ -16,6 +16,10 @@ use crate::ps::{parse_pps, parse_sps, parse_vps, Pps, Sps, TileLayout, Vps, PROF
 use crate::sei::{self, PictureHash};
 use crate::slice::{parse_slice_header, SliceHeader};
 
+/// Default for [`Decoder::max_luma_samples`]: the level 6.2 `MaxLumaPs` of
+/// ITU-T H.265 Table A.8 (8192 x 4352), the largest picture any level permits.
+pub const DEFAULT_MAX_LUMA_SAMPLES: u64 = 35_651_584;
+
 /// Reference marking of a DPB picture.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RefMark {
@@ -177,6 +181,16 @@ pub struct Decoder {
     pub stats: Stats,
     /// Bring-up: decode nothing past the slice header (Phase 1).
     pub headers_only: bool,
+    /// The largest picture, in luma samples, this decoder will allocate for.
+    ///
+    /// A resource limit for hostile input: an SPS may legally declare up to
+    /// 16888 x 16888, and every picture of that size (plus up to 16 DPB
+    /// entries and generated missing references) is allocated before a single
+    /// CTU is parsed. A larger picture is refused with [`Error::Unsupported`]
+    /// at activation. The default, [`DEFAULT_MAX_LUMA_SAMPLES`], is the level
+    /// 6.2 `MaxLumaPs` (Table A.8), the largest picture any HEVC level allows;
+    /// lower it to bound memory when decoding untrusted streams.
+    pub max_luma_samples: u64,
     /// `RH265_TRACE=1`: one line per picture boundary on stderr.
     trace: bool,
 }
@@ -189,7 +203,7 @@ impl Default for Decoder {
 
 impl Decoder {
     pub fn new() -> Self {
-        Decoder {
+        Self {
             vps: vec![None; 16],
             sps: vec![None; 16],
             pps: vec![None; 64],
@@ -213,6 +227,7 @@ impl Decoder {
             sei_results: Vec::new(),
             stats: Stats::default(),
             headers_only: false,
+            max_luma_samples: DEFAULT_MAX_LUMA_SAMPLES,
             trace: std::env::var_os("RH265_TRACE").is_some(),
         }
     }
@@ -319,6 +334,7 @@ impl Decoder {
         Some((sps, pps))
     }
 
+    #[allow(clippy::needless_pass_by_value)] // the slice owns its RBSP for the whole decode; callers never reuse it
     fn push_slice(&mut self, hdr: &NalHeader, rbsp: Rbsp) -> Result<()> {
         let mut r = BitReader::new(&rbsp.data);
         // Peek first_slice_segment_in_pic_flag: a new picture ends the old one.
@@ -406,9 +422,9 @@ impl Decoder {
             slice_idx,
         };
         let r = if range {
-            SliceDecoder::<true>::new(inputs).and_then(|d| d.decode())
+            SliceDecoder::<true>::new(inputs).and_then(super::ctu::SliceDecoder::decode)
         } else {
-            SliceDecoder::<false>::new(inputs).and_then(|d| d.decode())
+            SliceDecoder::<false>::new(inputs).and_then(super::ctu::SliceDecoder::decode)
         };
         if let Err(e) = r {
             cur.errored = true;
@@ -440,6 +456,9 @@ impl Decoder {
 
         // Activation + scope check.
         check_scope(&sps, &pps)?;
+        if u64::from(sps.width) * u64::from(sps.height) > self.max_luma_samples {
+            return Err(Error::unsupported(format!("{}x{} picture exceeds max_luma_samples ({})", sps.width, sps.height, self.max_luma_samples)));
+        }
         let sps_changed = self.active_sps_id != Some(sps.id) || self.dpb.iter().any(|e| e.pic.width() != sps.width as usize || e.pic.height() != sps.height as usize);
         if nt.is_irap() && self.no_rasl_output_flag {
             self.active_sps_id = Some(sps.id);
@@ -472,7 +491,7 @@ impl Decoder {
         // RPS marking (§8.3.2).
         let (st_before, st_after, st_foll, lt_curr, lt_foll) = derive_rps(&sps, sh, poc);
         if nt.is_idr() {
-            for e in self.dpb.iter_mut() {
+            for e in &mut self.dpb {
                 e.mark = RefMark::Unused;
             }
         } else {
@@ -621,6 +640,7 @@ impl Decoder {
         } else if std::env::var_os("RH265_SEQCHECK").is_some() {
             // Diagnostic: rebuild anyway and report any field the key missed.
             let fresh = crate::pic::SeqTables::build(&sps, &tiles);
+            // Cannot fail: this branch is the cache HIT, so the tables exist.
             let t = self.seq_tables.as_ref().unwrap();
             if *fresh.zs != *t.zs {
                 eprintln!("SEQCHECK: zs differs on a cache HIT");
@@ -629,6 +649,7 @@ impl Decoder {
                 eprintln!("SEQCHECK: tile_id differs on a cache HIT");
             }
         }
+        // Cannot fail: both arms above leave `seq_tables` populated.
         let tables = self.seq_tables.as_ref().expect("just built");
         // As in the picture pool: a pattern guard cannot borrow mutably, so
         // the reuse attempt happens first.
@@ -714,6 +735,7 @@ impl Decoder {
             }
         }
         while self.dpb.len() > w {
+            // Cannot fail: the loop condition is `len > w >= 0`.
             let gone = self.dpb.pop().expect("len > w");
             self.reclaim(gone);
         }
@@ -834,7 +856,7 @@ impl Decoder {
         }
         let ord = cur.sps.ordering[cur.sps.max_sub_layers_minus1 as usize];
         if cur.output_flag {
-            for e in self.dpb.iter_mut() {
+            for e in &mut self.dpb {
                 if e.needed_for_output {
                     e.pic_latency += 1;
                 }
@@ -910,7 +932,7 @@ impl Decoder {
 /// extensions (`general_profile_idc` 4, and the high-throughput 4:4:4 profile
 /// 5) -- 4:0:0, 4:2:0, 4:2:2 and 4:4:4 at 8 to 12 bits.
 ///
-/// Every RExt coding tool is switched on by its own flag in
+/// Every `RExt` coding tool is switched on by its own flag in
 /// `sps_range_extension()` / `pps_range_extension()`, so a stream is decided
 /// tool by tool: the ones implemented are admitted and each one that is not
 /// is refused BY NAME, never misdecoded. (A range-extensions stream whose SPS
@@ -921,8 +943,8 @@ impl Decoder {
 /// 4:0:0 drops every chroma syntax element and stage (`ChromaArrayType` 0).
 /// 4:2:2 and 4:4:4 add the chroma-format rules of §6.2, §7.3.8.8/10 (two
 /// chroma cbfs and blocks per transform unit in 4:2:2, chroma at 4x4 and a
-/// chroma mode per NxN partition in 4:4:4), §8.4.3 (Table 8-3), §8.6.1
-/// (QpC = Min(qPi, 51)), and the chroma deblocking and SAO geometry.
+/// chroma mode per `NxN` partition in 4:4:4), §8.4.3 (Table 8-3), §8.6.1
+/// (`QpC` = Min(qPi, 51)), and the chroma deblocking and SAO geometry.
 fn check_scope(sps: &Sps, pps: &Pps) -> Result<()> {
     let prof = sps.ptl.profile();
     if !matches!(prof, 0 | PROFILE_MAIN | PROFILE_MAIN10 | PROFILE_MAIN_STILL | PROFILE_REXT | PROFILE_HIGH_THROUGHPUT) {
