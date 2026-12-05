@@ -7,6 +7,46 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.0.0](https://github.com/Remade-With-Rust/rusty_h265/compare/rusty_h265-v0.8.0...rusty_h265-v1.0.0) - 2026-12-04
+
+The 1.0 hardening release: audited against the house hardening standard
+(`docs/plans/use-protection-please.md`), with every v1.0 gate closed or under a
+written, time-bounded waiver. Still 147/147 JCT-VC HEVC_v1 bit-exact.
+
+### Security
+
+- **Out-of-bounds read in chroma motion compensation (via `rusty_h265-accel`).**
+  The SSE2 tail of the horizontal interpolation filter, reached from the AVX2
+  kernel for block widths that are not a multiple of 16, read up to 8 bytes
+  past the end of the reference plane for a block in its bottom-right corner.
+  Found by the new `decode_annexb` / `decode_nal` fuzz targets under
+  AddressSanitizer; fixed in `rusty_h265-accel` 1.0.0, output unchanged.
+  Regression inputs: `tests/fuzz_regressions/`.
+- **Panic on a hostile slice header.** `lt_idx_sps` (read in Ceil(Log2(n))
+  bits) indexed the SPS's long-term reference list unchecked, so a stream
+  naming an entry past the list panicked the decoder. Now
+  `Error::InvalidData`. Found by the `parse_params` fuzz target. Regression
+  input: `tests/fuzz_regressions/params-*`.
+- New `Decoder::max_luma_samples` (default `DEFAULT_MAX_LUMA_SAMPLES`, the
+  level 6.2 maximum of 35,651,584 luma samples): pictures larger than the limit
+  are refused with `Error::Unsupported` at activation instead of being
+  allocated. Lower it when decoding untrusted input.
+
+### Added
+
+- Threat model (`docs/threat-model.md`), `SECURITY.md`, `deny.toml`, a
+  `cargo vet` store (15 of 15 dependencies audited), a committed `Cargo.lock`
+  and a pinned toolchain.
+- Four cargo-fuzz targets (`fuzz/`): `decode_annexb`, `decode_nal`,
+  `parse_params` and `accel_kernels`, run daily in the new `hardening`
+  workflow alongside clippy pedantic, AddressSanitizer, audit/deny/vet, SBOM
+  generation, binary-hardening checks and weekly Miri.
+
+### Changed
+
+- Clippy pedantic + nursery lint policy at the workspace level (reasoned
+  allow-list in `Cargo.toml`); mechanical lint fixes, no behaviour change.
+
 ## [0.8.0](https://github.com/Remade-With-Rust/rusty_h265/compare/rusty_h265-v0.7.4...rusty_h265-v0.8.0) - 2026-11-28
 
 ### Added

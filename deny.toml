@@ -1,0 +1,36 @@
+# cargo-deny policy (H-08). Run: `cargo deny check`.
+#
+# The published crates have ZERO third-party runtime dependencies: the decoder
+# depends only on its own kernel crate. The one optional dependency is
+# `rusty_alloc-api` behind the `bench-alloc` feature (the bundled binary's
+# allocator), and the policy covers it with every feature enabled.
+
+[graph]
+all-features = true
+
+[advisories]
+version = 2
+yanked = "deny"
+ignore = []
+
+[licenses]
+version = 2
+confidence-threshold = 0.93
+# The licence set of the full closure, rusty_alloc-api included. Anything new
+# is a review, not an automatic pass.
+allow = [
+    "Apache-2.0",
+    "MIT",
+]
+
+[bans]
+multiple-versions = "warn"
+wildcards = "deny"
+allow-wildcard-paths = false
+highlight = "all"
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"
+allow-registry = ["https://github.com/rust-lang/crates.io-index"]
+allow-git = []

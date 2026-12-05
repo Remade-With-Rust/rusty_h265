@@ -1,6 +1,5 @@
 /target
 **/target
-Cargo.lock
 *.yuv
 *.hevc
 *.bit
@@ -18,3 +17,13 @@ Cargo.lock
 # Scratch target dirs used for --emit asm / ISA comparisons.
 target-asm*/
 target-native/
+
+# Fuzzing: the targets and seed script are tracked; what libFuzzer grows is not.
+/fuzz/target*/
+/fuzz/corpus/
+/fuzz/artifacts/
+/fuzz/art/
+/fuzz/coverage/
+
+# SBOMs are generated in CI and attached to releases, not committed.
+*.cdx.json

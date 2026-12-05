@@ -1,0 +1,21 @@
+# Dependency freshness (hardening gate H-14): weekly update PRs, merged by a
+# human after CI (and `cargo vet`) pass. The published crates have no
+# third-party runtime dependencies; this covers the optional `rusty_alloc-api`,
+# the fuzz workspace and the SHA-pinned actions.
+version: 2
+updates:
+  - package-ecosystem: cargo
+    directory: /
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 5
+  - package-ecosystem: cargo
+    directory: /fuzz
+    schedule:
+      interval: monthly
+    open-pull-requests-limit: 2
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 5

@@ -1,0 +1,7 @@
+# Pinned so a new stable's lints cannot turn CI red on an unchanged tree (it
+# did, with clippy 1.100). Bump deliberately, in its own PR. The published
+# crates' MSRV is `rust-version` in Cargo.toml (1.85), not this.
+[toolchain]
+channel = "1.100.0"
+components = ["rustfmt", "clippy"]
+profile = "minimal"

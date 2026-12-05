@@ -35,12 +35,14 @@ jobs:
       cancel-in-progress: false
     steps:
       - name: Checkout
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0 # release-plz needs full history to compute changes
 
       - name: Install Rust
-        uses: dtolnay/rust-toolchain@stable
+        uses: dtolnay/rust-toolchain@7e38f4b43b4db5c8dd498af069a4f6196df1d067 # master
+        with:
+          toolchain: "1.100.0"
 
       # Pinned to an exact release. `@v0` does not exist -- there is no moving
       # major tag on this action -- and referencing it fails to resolve, which is
@@ -49,8 +51,31 @@ jobs:
       # The cost of that pin is that nothing moves it for you: every repository
       # carrying this workflow sat on v0.5.131 until someone looked. Checked
       # 2026-09-19 against the latest release.
+      #
+      # Pinned by commit SHA (hardening gate H-37); the tag it resolves to is
+      # in the comment.
       - name: Run release-plz
-        uses: release-plz/action@v0.5.139
+        id: release-plz
+        uses: release-plz/action@b8d6b54b02889ff2ae2bb82e8b57c3a8fc1683a5 # v0.5.139
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           CARGO_REGISTRY_TOKEN: ${{ secrets.CARGO_REGISTRY_TOKEN }}
+
+      # SBOM with every release (hardening gate H-12): a CycloneDX document for
+      # each crate release-plz just published, attached to its GitHub release.
+      # Runs only when a release was actually cut.
+      - name: Install cargo-cyclonedx
+        if: steps.release-plz.outputs.releases_created == 'true'
+        uses: taiki-e/install-action@e407f7bafb71fd004bc5c2da3032e5470cbb6ef0 # v2.87.24
+        with:
+          tool: cargo-cyclonedx@0.5.9
+      - name: Attach SBOMs to the new releases
+        if: steps.release-plz.outputs.releases_created == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RELEASES: ${{ steps.release-plz.outputs.releases }}
+        run: |
+          cargo cyclonedx --all-features --format json --spec-version 1.5
+          echo "$RELEASES" | jq -r '.[] | "\(.package_name) \(.tag)"' | while read -r pkg tag; do
+            gh release upload "$tag" "crates/$pkg/$pkg.cdx.json" --clobber
+          done
