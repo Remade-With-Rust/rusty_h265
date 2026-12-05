@@ -7,6 +7,31 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Security
+
+- **Release builds run with overflow checks on** (`overflow-checks = true` in
+  the workspace `[profile.release]`; hardening gate H-05, now closed rather
+  than waived). An arithmetic overflow anywhere in the decoder stops the
+  process instead of producing a wrong picture. Turning the checks on first
+  cost +9.4% CPU time (20/20 paired rounds, z = 4.47). The hot arithmetic was
+  then proved in range -- a comment and a `debug_assert!` at each site, never
+  a blind wrap -- until the checked build measured -0.36% against the
+  unchecked 1.0.0 build (7/20 rounds slower, z = -1.34), inside the null arm
+  (+0.15%), over 8 JCT-VC and 3 x265 streams. Still 147/147 JCT-VC HEVC_v1
+  bit-exact with 6183/6183 SEI picture hashes, with overflow checks and debug
+  assertions both on.
+
+### Fixed
+
+- **`coeff_abs_level_remaining` could overflow on a hostile stream.** It was
+  evaluated in `u32`: a 31-bin prefix with `cRiceParam >= 3` is
+  `2^31 + 16` before its 31-bit suffix, and persistent Rice adaptation lets
+  `cRiceParam` reach 31, where the caller's `3 * (1 << rice)` overflowed too.
+  Without overflow checks that wrapped into a garbage level; with them it
+  would have aborted. Now evaluated in `u64` and rejected as `InvalidData`
+  beyond any level a conforming stream can code. Regression tests in
+  `ctu::residual::tests`.
+
 ## [1.0.0](https://github.com/Remade-With-Rust/rusty_h265/compare/rusty_h265-v0.8.0...rusty_h265-v1.0.0) - 2026-12-04
 
 The 1.0 hardening release: audited against the house hardening standard

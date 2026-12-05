@@ -28,6 +28,13 @@ rusty_alloc-api = "2.6.0"
 opt-level = 3
 codegen-units = 1
 panic = "abort"
+# Hardening gate H-05: an arithmetic overflow anywhere in the decoder stops the
+# process instead of yielding a wrong picture. Closed on cost, not waived: the
+# hot arithmetic was proved in range (a comment plus a `debug_assert!` at each
+# site, never a blind wrap) until the checked build measured inside the null
+# arm of the unchecked one -- see `crates/rusty_h265/docs/plans/
+# use-protection-please.md`, H-05, for the numbers and the method.
+overflow-checks = true
 
 # Lint policy (hardening gate H-15): clippy pedantic + nursery at warn, CI runs
 # `cargo clippy --workspace --all-targets --all-features -- -D warnings`, so any

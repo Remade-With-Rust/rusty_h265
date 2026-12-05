@@ -49,7 +49,7 @@ Evidence; excluded from the totals).
 |---|---|---|---|---|
 | H-03 | Toolchain pinned (`rust-toolchain.toml`) | Completed | workspace `rust-toolchain.toml`: `1.100.0` + rustfmt + clippy | |
 | H-04 | Committed `.cargo/config.toml` hardening defaults | Completed | workspace `.cargo/config.toml` (frame pointers + RELRO/BIND_NOW/noexecstack on Linux); the crate ships no binary of its own | |
-| H-05 | ★ Release profile hardened (overflow-checks, LTO, panic policy) | Incomplete | workspace `[profile.release]`: `codegen-units = 1`, `panic = "abort"`, no `overflow-checks` (measured with the decoder: **+11.2% CPU time** (median of 8 ABBA rounds over the 8 largest JCT-VC streams, rusty_alloc build; on/off 1.026–1.205, slower in 8/8 rounds — measured with fuzzers running on the 24-core box, hence the spread); output identical on all 8 (SEI-verified), and the overflow-checked binary decodes all 147 conformance streams with 0 errors and no overflow panic). Footprint arithmetic — the overflow that matters for memory safety — is now explicitly checked (`span`/`fits`) regardless of the profile. **Waiver PROPOSED** (decoder plan, H-05) | waiver proposed to 2027-06-04 |
+| H-05 | ★ Release profile hardened (overflow-checks, LTO, panic policy) | Completed | workspace `[profile.release]`: **`overflow-checks = true`**, `codegen-units = 1`, `panic = "abort"`; closed on cost with the decoder (its plan, H-05, has the numbers and method). In this crate: in-kernel pointer offsets go through `crate::at` (wrapping, bounded by the dispatcher's overflow-checked `span`/`fits`, `debug_assert!`ed per call), the fused MC output's rounding offset is precomputed by the dispatcher, the transform's table row stride is formed once per call, the angular kernels' per-row index arithmetic is bounded by `angle_footprint_ok` (and no longer truncates `off` through `i32` -- a safe-call out-of-slice pointer for `off > i32::MAX`, fixed), and the deblocking decision sums are bounded by the `u16` sample type. Footprint proofs themselves stay explicitly checked (`span`/`fits`) regardless of the profile. Kernel crate overflow branches: 7,845 -> 2,006, 1,582 of them in the MC filters' unrolled scalar remainder loops (only 2-wide chroma blocks reach them) | |
 | H-06 | Security toolchain available to CI and developers | Completed | `hardening.yml` installs the pinned tool set (shared with the decoder) | |
 
 ### Phase 2 — Supply chain
@@ -190,13 +190,12 @@ Every open risk carries an owner, an acceptance, and a review date (H-41).
 ## Waivers
 
 Time-bounded only. An expired waiver is an `Incomplete` gate, not a `Completed` one.
-The waivers for H-05, H-12 and H-27 are shared with the decoder and written out in
+The waivers for H-12 and H-27 are shared with the decoder and written out in
 full in [its plan file](../../../rusty_h265/docs/plans/use-protection-please.md#waivers).
 **All are PROPOSED — none has been granted yet.**
 
 | Gate | Reason | Granted by | Expires |
 |---|---|---|---|
-| H-05 | see the decoder plan (measured cost, compensating controls) | PROPOSED — awaiting Tim Almond | 2027-06-04 (proposed) |
 | H-12 | no release yet carries the SBOM the new release step attaches | PROPOSED — awaiting Tim Almond | 2026-12-31 (proposed) |
 | H-27 | 30 days of continuous fuzzing cannot exist on day one | PROPOSED — awaiting Tim Almond | 2027-01-04 (proposed) |
 
@@ -209,3 +208,4 @@ Append one line per pass; never rewrite history. The trend is the point.
 | Date | Depth | Auditor | Completed / Scheduled / Incomplete | ★ met | Note |
 |---|---|---|---|---|---|
 | 2026-12-04 | deep | Claude | see README block | 11 of 15; H-05, H-12, H-27 under PROPOSED waivers; H-41 awaiting acceptance | first pass, for 1.0.0: found + fixed the wrapping footprint proofs (heap corruption from safe code), the angular low-end footprint (read before `refb`) and the FIR-tail over-read; SAFETY comments on all 655 blocks; UNSAFE.md; soundness sweep + fuzz target |
+| 2026-12-05 | targeted (H-05) | Claude | see README block | 12 of 15; H-12, H-27 under PROPOSED waivers; H-41 awaiting acceptance | H-05 closed on cost with the decoder; kernel overflow branches 7,845 -> 2,006 (`crate::at`, precomputed MC rounding, hoisted transform row stride, deblocking decision sums); fixed the angular reference index truncating `off` through `i32` (out-of-slice pointer from a safe call for `off > i32::MAX`); H-05 waiver withdrawn |

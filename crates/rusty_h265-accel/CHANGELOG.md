@@ -7,6 +7,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Security
+
+- **Angular prediction: reference index truncated through `i32`.** The
+  angular kernels formed the reference index as `(off as i32 + ...) as usize`,
+  so an `off` above `i32::MAX` (a reference buffer over 4 GiB) truncated and
+  sent the kernel through a pointer outside the slice from a safe call. Not
+  reachable from the decoder. The index is now formed in `usize`.
+
+### Changed
+
+- **Kernel arithmetic proved, not checked, on the hot paths** (hardening gate
+  H-05: the workspace release profile now has overflow checks on). In-kernel
+  pointer offsets go through `crate::at`, bounded by the dispatcher's
+  overflow-checked footprint proof; the fused MC output carries its rounding
+  offset precomputed; the transform's table row stride is formed once per
+  call; the deblocking decision sums are bounded by the `u16` sample type.
+  Each site carries its proof and a `debug_assert!`; output is unchanged.
+
 ## [1.0.0](https://github.com/Remade-With-Rust/rusty_h265/compare/rusty_h265-accel-v0.8.0...rusty_h265-accel-v1.0.0) - 2026-12-04
 
 The 1.0 hardening release. Every safe dispatcher is now sound for any
