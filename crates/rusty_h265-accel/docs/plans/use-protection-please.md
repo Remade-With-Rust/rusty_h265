@@ -61,7 +61,7 @@ Evidence; excluded from the totals).
 | H-09 | ★ Vulnerability scan clean (`cargo audit`) | Completed | `cargo audit --deny warnings` → exit 0 (2026-12-04); the crate has no dependencies | |
 | H-10 | ★ `cargo vet` coverage complete | Completed | zero dependencies; the workspace store `cargo vet --locked` → 15 fully audited, 0 exempted | |
 | H-11 | Unsafe inventory measured and trending down (geiger) | Completed | `cargo geiger --all-features` (2026-12-04): **functions 86/86, expressions 6494/6494** (every intrinsic call counts), impls 0/0, traits 0/0; `UNSAFE.md` per-file counts (655 `unsafe {}` blocks, 88 `unsafe fn`, 73 `#[target_feature]` fns). First pass — the baseline the next must not exceed without an `UNSAFE.md` row | |
-| H-12 | ★ SBOM generated and published with releases | Incomplete | CycloneDX SBOM generated per PR (0 components) and attached to every release by `release-plz.yml` from 1.0.0 on; no published release carries one yet. **Waiver PROPOSED** (decoder plan, H-12) | waiver proposed to 2026-12-31 |
+| H-12 | ★ SBOM generated and published with releases | Incomplete | CycloneDX SBOM generated per PR (0 components) and attached to every release by `release-plz.yml` from 1.0.0 on; no published release carries one yet. **Waiver ACCEPTED** (Tim Almond, 2026-12-05) (decoder plan, H-12) | waiver accepted to 2026-12-31 |
 | H-13 | Git deps pinned; no unknown registries or sources | Completed | no dependencies at all; `[sources]` denies unknown registry and git | |
 | H-14 | Dependency freshness reviewed, human-in-the-loop updates | Completed | no dependencies to update; Dependabot covers the workspace and the pinned actions | |
 
@@ -96,7 +96,7 @@ Evidence; excluded from the totals).
 | ID | Gate | Status | Evidence | Target |
 |---|---|---|---|---|
 | H-26 | ★ Fuzz target per public parser, decoder, or message handler | Completed | the crate parses nothing; its untrusted surface is the 27 safe dispatchers, all driven by `fuzz/fuzz_targets/accel_kernels.rs` (arbitrary geometry, panics allowed, memory errors not) — the harness is shared with `tests/dispatch_soundness.rs`, with 24 per-dispatcher seeds. The decoder targets reach every kernel through real streams | |
-| H-27 | ★ Continuous fuzzing with no open crashes | Incomplete | the ASan soundness sweep (400,000 per CI run on Linux (it found the angular low-end read; clean since the fix) + 60,000 locally on Windows calls, 0 findings after the fix) stands in on Windows, where an ASan + libFuzzer build cannot unwind the panics this target allows; the coverage-guided `accel_kernels` target runs daily on Linux in `hardening.yml`. The kernels' one stream-reachable bug (FIR-tail over-read) was found by the decoder targets and is fixed with regression tests. **Waiver PROPOSED** (decoder plan, H-27) | waiver proposed to 2027-01-04 |
+| H-27 | ★ Continuous fuzzing with no open crashes | Incomplete | the ASan soundness sweep (400,000 per CI run on Linux (it found the angular low-end read; clean since the fix) + 60,000 locally on Windows calls, 0 findings after the fix) stands in on Windows, where an ASan + libFuzzer build cannot unwind the panics this target allows; the coverage-guided `accel_kernels` target runs daily on Linux in `hardening.yml`. The kernels' one stream-reachable bug (FIR-tail over-read) was found by the decoder targets and is fixed with regression tests. **Waiver ACCEPTED** (Tim Almond, 2026-12-05) (decoder plan, H-27) | waiver accepted to 2027-01-04 |
 | H-28 | Property tests cover the documented invariants | Completed | every kernel's documented invariant "bit-identical to the scalar twin" has a `*_matches_scalar` property test (32 lib tests); soundness for any arguments: `tests/dispatch_soundness.rs`; footprint exactness: `tests/footprint_exact.rs` | |
 | H-29 | Mutation and/or differential testing on critical modules | Completed | differential in every `cargo test`: each SIMD kernel against its scalar twin, `assert_eq!` (bit-exact, x86-64 SSE2/SSE4.1/AVX2 rungs via `RH265_ISA`, aarch64 NEON in CI); end-to-end 147/147 conformance with the kernels on | |
 
@@ -135,7 +135,7 @@ Evidence; excluded from the totals).
 | H-38 | Releases signed, attested, and changelogged for security | Incomplete | `CHANGELOG.md` 1.0.0 lists both security fixes first; tags unsigned, no attestation | |
 | H-39 | ★ `SECURITY.md` with a coordinated disclosure process | Completed | repo-root `SECURITY.md` names this crate in scope ("any out-of-bounds access reachable from a safe `pub fn`, with any arguments"); linked from the README | |
 | H-40 | Advisory monitoring and scheduled re-audit | Completed | owner: Tim Almond; quarterly re-audit (next 2027-03-04); daily `cargo audit` in `hardening.yml` | |
-| H-41 | ★ Residual risks listed and accepted; waivers time-bounded | Incomplete | register below with owner and review date; **acceptance PROPOSED, awaiting Tim Almond** | |
+| H-41 | ★ Residual risks listed and accepted; waivers time-bounded | Completed | register below with owner and review date; **accepted by Tim Almond on 2026-12-05** | |
 
 ### Phase 12 — Compliance controls
 
@@ -167,7 +167,7 @@ Proposed order; Owner and Target are the project lead's to fill.
 
 | # | Gates | Work | Owner | Target | Notes |
 |---|---|---|---|---|---|
-| 1 | H-41 | Review and accept (or amend) the register and the proposed waivers | | | blocks the 1.0.0 claim |
+| 1 | H-41 | Review and accept (or amend) the register and the proposed waivers | | | done 2026-12-05 |
 | 2 | H-12, H-27 | Retire the shared waivers (SBOM on the 1.0.0 release; 30 days of daily fuzzing) | | | automatic |
 | 3 | H-30 | Kani harnesses for `span` / `fits` / `edge_in_bounds` and one kernel footprint | | | not v1.0-blocking |
 | 4 | H-24 / H-25 | MSan on Linux; `cargo careful` in CI | | | not v1.0-blocking |
@@ -177,13 +177,13 @@ Proposed order; Owner and Target are the project lead's to fill.
 ## Residual risk register
 
 Every open risk carries an owner, an acceptance, and a review date (H-41).
-**All acceptances below are PROPOSED, awaiting Tim Almond.**
+**All acceptances below were granted by Tim Almond on 2026-12-05.**
 
 | ID | Risk | Likelihood | Impact | Mitigation status | Accepted by | Review date |
 |---|---|---|---|---|---|---|
-| R-001 | A kernel reads or writes outside the footprint its contract names, on geometry the decoder can produce (the class of the FIR-tail over-read) | Low | High | ASan fuzzing through the decoder, `footprint_exact`, scalar oracles; one instance found and fixed this pass; no formal proof (H-30) | PROPOSED — awaiting Tim Almond | 2027-03-04 |
-| R-002 | A dispatcher accepts geometry its kernel cannot handle (the class of the wrapping-stride hole) | Very low | High | overflow-checked proofs everywhere, rule R6, ASan soundness sweep, daily coverage-guided `accel_kernels` on Linux | PROPOSED — awaiting Tim Almond | 2027-03-04 |
-| R-003 | A direct caller passes malformed geometry and the scalar twin panics (DoS of that caller) | Low | Low | documented contract; never reached from the decoder | PROPOSED — awaiting Tim Almond | 2027-03-04 |
+| R-001 | A kernel reads or writes outside the footprint its contract names, on geometry the decoder can produce (the class of the FIR-tail over-read) | Low | High | ASan fuzzing through the decoder, `footprint_exact`, scalar oracles; one instance found and fixed this pass; no formal proof (H-30) | Accepted — Tim Almond, 2026-12-05 | 2027-03-04 |
+| R-002 | A dispatcher accepts geometry its kernel cannot handle (the class of the wrapping-stride hole) | Very low | High | overflow-checked proofs everywhere, rule R6, ASan soundness sweep, daily coverage-guided `accel_kernels` on Linux | Accepted — Tim Almond, 2026-12-05 | 2027-03-04 |
+| R-003 | A direct caller passes malformed geometry and the scalar twin panics (DoS of that caller) | Low | Low | documented contract; never reached from the decoder | Accepted — Tim Almond, 2026-12-05 | 2027-03-04 |
 
 ---
 
@@ -192,12 +192,12 @@ Every open risk carries an owner, an acceptance, and a review date (H-41).
 Time-bounded only. An expired waiver is an `Incomplete` gate, not a `Completed` one.
 The waivers for H-12 and H-27 are shared with the decoder and written out in
 full in [its plan file](../../../rusty_h265/docs/plans/use-protection-please.md#waivers).
-**All are PROPOSED — none has been granted yet.**
+**All were accepted by Tim Almond on 2026-12-05.**
 
 | Gate | Reason | Granted by | Expires |
 |---|---|---|---|
-| H-12 | no release yet carries the SBOM the new release step attaches | PROPOSED — awaiting Tim Almond | 2026-12-31 (proposed) |
-| H-27 | 30 days of continuous fuzzing cannot exist on day one | PROPOSED — awaiting Tim Almond | 2027-01-04 (proposed) |
+| H-12 | no release yet carries the SBOM the new release step attaches | Accepted — Tim Almond, 2026-12-05 | 2026-12-31 |
+| H-27 | 30 days of continuous fuzzing cannot exist on day one | Accepted — Tim Almond, 2026-12-05 | 2027-01-04 |
 
 ---
 
@@ -209,3 +209,4 @@ Append one line per pass; never rewrite history. The trend is the point.
 |---|---|---|---|---|---|
 | 2026-12-04 | deep | Claude | see README block | 11 of 15; H-05, H-12, H-27 under PROPOSED waivers; H-41 awaiting acceptance | first pass, for 1.0.0: found + fixed the wrapping footprint proofs (heap corruption from safe code), the angular low-end footprint (read before `refb`) and the FIR-tail over-read; SAFETY comments on all 655 blocks; UNSAFE.md; soundness sweep + fuzz target |
 | 2026-12-05 | targeted (H-05) | Claude | see README block | 12 of 15; H-12, H-27 under PROPOSED waivers; H-41 awaiting acceptance | H-05 closed on cost with the decoder; kernel overflow branches 7,845 -> 2,006 (`crate::at`, precomputed MC rounding, hoisted transform row stride, deblocking decision sums); fixed the angular reference index truncating `off` through `i32` (out-of-slice pointer from a safe call for `off > i32::MAX`); H-05 waiver withdrawn |
+| 2026-12-05 | targeted (H-41) | Claude | see README block | H-41 Completed; H-12, H-27 under ACCEPTED waivers | Tim Almond accepted the residual-risk register and the H-12 / H-27 waivers for 1.0.0 |
