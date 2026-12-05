@@ -2332,6 +2332,7 @@ mod tests {
     /// position, all three output modes, widths through every epilogue, both
     /// bit depths, two DIFFERENT planes and pictures with distinct strides.
     #[test]
+    #[cfg_attr(miri, ignore = "> 20 min under the interpreter; interp_chroma_matches_scalar covers the same kernels under Miri")]
     fn interp_chroma2_matches_two_calls() {
         let mut st = 0x5eed_c4c4u32;
         let mut checked = 0usize;

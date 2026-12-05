@@ -911,6 +911,15 @@ mod arm {
     }
 }
 
+/// The LOW end of an angular footprint: rows read `refb[off + ((i + 1) * angle >> 5) + 1 ..]`,
+/// which for a negative angle reaches below `off`. HEVC's `intraPredAngle` is
+/// in `-32..=32`; outside it, or with `off` too small for the angle, the kernel
+/// would read before the slice -- found by the dispatcher soundness sweep under
+/// the address sanitizer (the upper end was already checked).
+fn angle_footprint_ok(n: usize, off: usize, angle: i32) -> bool {
+    (-32..=32).contains(&angle) && i64::try_from(off).is_ok_and(|o| o + ((n as i64 * i64::from(angle)) >> 5) >= 0)
+}
+
 /// Angular prediction (§8.4.4.2.6) into a **row-major** `n × n` block.
 ///
 /// `refb[off + k]` is the reference at index `k`, `k` running `−n..=2n`. For
@@ -944,8 +953,12 @@ pub fn angular(dst: &mut [u16], dst_stride: usize, n: usize, refb: &[i16], off: 
     }
     // The largest reference index this can touch is `off + n + (n*angle>>5) + 1`,
     // bounded by `off + 2n + 1`; the `+ 8` is the vector overread.
-    let ok =
-        (4..=MAX_N).contains(&n) && n.is_power_of_two() && crate::fits(dst.len(), dst_stride, n, n) && off.checked_add(2 * n + 9).is_some_and(|need| refb.len() >= need) && angular_i16_is_exact(max);
+    let ok = (4..=MAX_N).contains(&n)
+        && n.is_power_of_two()
+        && crate::fits(dst.len(), dst_stride, n, n)
+        && off.checked_add(2 * n + 9).is_some_and(|need| refb.len() >= need)
+        && angle_footprint_ok(n, off, angle)
+        && angular_i16_is_exact(max);
     // No debug_assert on `angular_i16_is_exact`: past the i16 headroom (RExt
     // 12-bit and up) falling back to the scalar twin IS the designed path --
     // `angular_is_exact_at_rext_bit_depths` exercises exactly that.
@@ -974,8 +987,12 @@ pub fn angular(dst: &mut [u16], dst_stride: usize, n: usize, refb: &[i16], off: 
 /// column: the same arithmetic as [`angular`] written **column-major**, so the
 /// caller needs no scratch block of its own.
 pub fn angular_t(dst: &mut [u16], dst_stride: usize, n: usize, refb: &[i16], off: usize, angle: i32, max: i32) {
-    let ok =
-        (4..=MAX_N).contains(&n) && n.is_power_of_two() && crate::fits(dst.len(), dst_stride, n, n) && off.checked_add(2 * n + 9).is_some_and(|need| refb.len() >= need) && angular_i16_is_exact(max);
+    let ok = (4..=MAX_N).contains(&n)
+        && n.is_power_of_two()
+        && crate::fits(dst.len(), dst_stride, n, n)
+        && off.checked_add(2 * n + 9).is_some_and(|need| refb.len() >= need)
+        && angle_footprint_ok(n, off, angle)
+        && angular_i16_is_exact(max);
     // No exactness debug_assert: see `angular` -- the scalar fallback past the
     // i16 headroom is the designed path, not a bug.
     if census::ALWAYS {

@@ -12,7 +12,7 @@
 //! - `annexb-*` / `nal-*`: the SSE2 tail of the horizontal chroma filter loaded
 //!   8 samples where its footprint held 4 more, reading past the end of the
 //!   reference plane for a block in its bottom-right corner
-//!   (`accel::mc::x86::fir_h_sse2_tail`) -- an ASan report, not a panic;
+//!   (`accel::mc::x86::fir_h_sse2_tail`) -- an address-sanitizer report, not a panic;
 //! - `params-*` (`parse_params` format): `lt_idx_sps` indexed the SPS's
 //!   long-term list unchecked, a panic reachable from `Decoder::push_annexb`.
 

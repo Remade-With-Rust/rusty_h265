@@ -21,7 +21,10 @@ arguments; the `unsafe` inventory is in `UNSAFE.md`.
   (e.g. `pixel::put_uni` with a 2^63 stride corrupted the heap). The decoder
   never passed such geometry. All proofs now go through overflow-checked
   helpers; the intra dispatchers also require power-of-two block sizes, which
-  the kernels assume. Regression: `tests/dispatch_soundness.rs`.
+  the kernels assume, and `angular`/`angular_t` now also check the LOW end of
+  their reference footprint (a negative or out-of-range angle with a small
+  `off` read before the slice; found by the same sweep under ASan in CI).
+  Regression: `tests/dispatch_soundness.rs`.
 - **SSE2 FIR tail over-read.** `mc`'s horizontal filter tail loaded 8 samples
   per tap pair where its 4 outputs use 4, reading up to 8 bytes past the
   contracted footprint (past the reference plane for a block in its

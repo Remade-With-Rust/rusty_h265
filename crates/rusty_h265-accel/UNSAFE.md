@@ -59,7 +59,10 @@ check that discharges the kernel's contract.
    the heap (`STATUS_HEAP_CORRUPTION`). The decoder never passes such
    geometry; a direct user of this crate could. All proofs now use the
    overflow-checked helpers; the intra dispatchers also require a power-of-two
-   block size, which the kernels assume. Regression:
+   block size, which the kernels assume, and `angular`/`angular_t` check the
+   low end of the reference footprint (`angle_footprint_ok`: angle in
+   `-32..=32`, `off + (n * angle >> 5) >= 0`) -- a negative angle with a small
+   `off` read before `refb` (ASan, 400k-case sweep in CI). Regression:
    `tests/dispatch_soundness.rs`.
 2. **SSE2 FIR tail over-read (class A, reachable from a hostile stream).**
    `mc::x86::fir_h_sse2_tail` loaded 8 samples per tap pair where its 4
