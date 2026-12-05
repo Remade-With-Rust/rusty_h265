@@ -15,6 +15,11 @@ use rusty_h265_accel as accel;
 /// The significance-context row of `transform_skip_context_enabled_flag`.
 static ZERO16: [u8; 16] = [0; 16];
 
+/// The largest `coeff_abs_level_remaining` accepted: 4x the largest
+/// coefficient magnitude any conforming stream can code (`2^22`, `CoeffMaxY` at
+/// 16-bit depth with extended precision). See `coeff_remaining`.
+const MAX_COEFF_REMAINING: u64 = 1 << 24;
+
 /// The per-block range-extension residual decisions (see
 /// `SliceDecoder::rext_residual_tools`).
 #[derive(Clone, Copy)]
@@ -28,7 +33,7 @@ struct RextResidual {
 }
 
 impl RextResidual {
-    const NONE: Self = RextResidual {
+    const NONE: Self = Self {
         rdpcm: None,
         ts_ctx: false,
         rotate: false,
@@ -48,7 +53,7 @@ pub(super) struct Untransformed {
     pub rdpcm: Option<bool>,
 }
 
-impl<'a, const R: bool> SliceDecoder<'a, R> {
+impl<const R: bool> SliceDecoder<'_, R> {
     /// `parent_cbf_cb` / `parent_cbf_cr` are bit sets: bit 0 is the flag of
     /// the (upper) chroma block, bit 1 the lower one that only 4:2:2 codes.
     #[allow(clippy::too_many_arguments)]
@@ -92,19 +97,18 @@ impl<'a, const R: bool> SliceDecoder<'a, R> {
         }
         let mut cbf_luma = true;
         if self.cu_intra || depth != 0 || cbf_cb != 0 || cbf_cr != 0 {
-            cbf_luma = self.cab.decode(CTX_CBF_LUMA + if depth == 0 { 1 } else { 0 }) == 1;
+            cbf_luma = self.cab.decode(CTX_CBF_LUMA + usize::from(depth == 0)) == 1;
         }
         self.transform_unit(x0, y0, xbase, ybase, log2, blk_idx, cbf_luma, cbf_cb, cbf_cr)
     }
 
-    #[allow(clippy::too_many_arguments)]
     fn transform_unit(&mut self, x0: usize, y0: usize, xbase: usize, ybase: usize, log2: usize, blk_idx: usize, cbf_luma: bool, cbf_cb: u8, cbf_cr: u8) -> Result<()> {
         let n = 1usize << log2;
         let cbf_chroma = cbf_cb != 0 || cbf_cr != 0;
         if (cbf_luma || cbf_chroma) && self.pps.cu_qp_delta_enabled && !self.is_cu_qp_delta_coded {
             // cu_qp_delta_abs: prefix TU cMax 5 (ctx 0 then 1), suffix EG0.
             let mut v = 0u32;
-            while v < 5 && self.cab.decode(CTX_CU_QP_DELTA + if v == 0 { 0 } else { 1 }) == 1 {
+            while v < 5 && self.cab.decode(CTX_CU_QP_DELTA + usize::from(v != 0)) == 1 {
                 v += 1;
             }
             if v == 5 {
@@ -194,7 +198,7 @@ impl<'a, const R: bool> SliceDecoder<'a, R> {
     /// (explicit `explicit_rdpcm_flag`/`_dir_flag` in inter units, §7.3.8.11;
     /// implicit in intra units predicted purely horizontally or vertically,
     /// §8.6.8), the single significance context of
-    /// `transform_skip_context_enabled_flag`, rotation, and the StatCoeff slot
+    /// `transform_skip_context_enabled_flag`, rotation, and the `StatCoeff` slot
     /// of persistent Rice adaptation (sbType, §9.3.3.11).
     #[cold]
     #[inline(never)]
@@ -375,7 +379,7 @@ impl<'a, const R: bool> SliceDecoder<'a, R> {
             (sx, sy, pf)
         } else {
             // `pf` is unused here: the version-1 call below decides by `c`.
-            let ss = if c > 0 { 1 } else { 0 };
+            let ss = usize::from(c > 0);
             (ss, ss, intra::PredFilters::CHROMA)
         };
         let xl = (xb << sx) as i32;
@@ -407,31 +411,43 @@ impl<'a, const R: bool> SliceDecoder<'a, R> {
             // five.
             let st = &*self.st;
             let plane = &self.pic.planes[c];
+            // The block lies inside its plane and `n <= 32`, so every position
+            // formed below is within one block of the picture: the sums cannot
+            // overflow, and each difference is taken only under the
+            // availability answer that proves it non-negative (`a_left` means
+            // `xb >= 1`, `a_top` means `yb >= 1`, `a_bl`/`a_tr` mean the
+            // neighbour lies inside the plane). Proved, so written wrapping:
+            // this runs per intra transform block -- every 4x4 on intra-heavy
+            // content -- and each operation carried an overflow branch (H-05).
+            // Every index is still bounds-checked where it is used.
+            debug_assert!(xb + n <= plane.width && yb + n <= plane.height && n <= 32 && sx <= 1 && sy <= 1);
             let (nlx, nly) = ((n << sx) as i32, (n << sy) as i32);
-            let a_left = st.avail_n(&ac, xl - 1, yl);
-            let a_bl = st.avail_n(&ac, xl - 1, yl + nly);
-            let a_top = st.avail_n(&ac, xl, yl - 1);
-            let a_tr = st.avail_n(&ac, xl + nlx, yl - 1);
-            let a_corner = st.avail_n(&ac, xl - 1, yl - 1);
-            let bl_count = if a_bl { n.min(plane.height - (yb + n)) } else { 0 };
-            let tr_count = if a_tr { n.min(plane.width - (xb + n)) } else { 0 };
+            let (xm, ym) = (xl.wrapping_sub(1), yl.wrapping_sub(1));
+            let a_left = st.avail_n(&ac, xm, yl);
+            let a_bl = st.avail_n(&ac, xm, yl.wrapping_add(nly));
+            let a_top = st.avail_n(&ac, xl, ym);
+            let a_tr = st.avail_n(&ac, xl.wrapping_add(nlx), ym);
+            let a_corner = st.avail_n(&ac, xm, ym);
+            let (xe, ye) = (xb.wrapping_add(n), yb.wrapping_add(n));
+            let bl_count = if a_bl { n.min(plane.height.wrapping_sub(ye)) } else { 0 };
+            let tr_count = if a_tr { n.min(plane.width.wrapping_sub(xe)) } else { 0 };
+            let xbm = xb.wrapping_sub(1);
             if a_left {
-                for j in 0..n {
-                    refs.left[j] = plane.get(xb - 1, yb + j);
-                }
+                plane.column_into(xbm, yb, &mut refs.left[..n]);
             }
-            for j in n..n + bl_count {
-                refs.left[j] = plane.get(xb - 1, yb + j);
+            // Guarded: at the left picture edge `xb - 1` is not a position.
+            if bl_count > 0 {
+                plane.column_into(xbm, ye, &mut refs.left[n..n.wrapping_add(bl_count)]);
             }
             if a_top || tr_count > 0 {
-                let row = &plane.data[(yb - 1) * plane.stride..];
+                let row = &plane.data[yb.wrapping_sub(1).wrapping_mul(plane.stride)..];
                 if a_top {
-                    refs.top[..n].copy_from_slice(&row[xb..xb + n]);
+                    refs.top[..n].copy_from_slice(&row[xb..xe]);
                 }
-                refs.top[n..n + tr_count].copy_from_slice(&row[xb + n..xb + n + tr_count]);
+                refs.top[n..n.wrapping_add(tr_count)].copy_from_slice(&row[xe..xe.wrapping_add(tr_count)]);
             }
             if a_corner {
-                refs.corner = plane.get(xb - 1, yb - 1);
+                refs.corner = plane.get(xbm, yb.wrapping_sub(1));
             }
             let all_avail = a_left && a_corner && a_top && bl_count == n && tr_count == n;
             if accel::census::ALWAYS {
@@ -442,7 +458,7 @@ impl<'a, const R: bool> SliceDecoder<'a, R> {
             }
             let plane = &mut self.pic.planes[c];
             let stride = plane.stride;
-            let off = yb * stride + xb;
+            let off = yb.wrapping_mul(stride).wrapping_add(xb);
             return if RANGE {
                 intra::predict_filtered(refs, n, mode, pf, bit_depth, &mut plane.data[off..], stride, residual_follows)
             } else {
@@ -498,18 +514,14 @@ impl<'a, const R: bool> SliceDecoder<'a, R> {
                     if let Some(a) = span.take() {
                         // The left column is strided, so the samples are a loop
                         // either way; it is the flag write that coalesces.
-                        for j in a..k {
-                            refs.left[j] = plane.get(xb - 1, yb + j);
-                        }
+                        plane.column_into(xb - 1, yb + a, &mut refs.left[a..k]);
                         refs.left_avail[a..k].fill(true);
                     }
                 }
                 k = end;
             }
             if let Some(a) = span.take() {
-                for j in a..2 * n {
-                    refs.left[j] = plane.get(xb - 1, yb + j);
-                }
+                plane.column_into(xb - 1, yb + a, &mut refs.left[a..2 * n]);
                 refs.left_avail[a..2 * n].fill(true);
             }
             // NOT hoisted out of the loop: at `yb == 0` there is no row above,
@@ -591,7 +603,7 @@ impl<'a, const R: bool> SliceDecoder<'a, R> {
         let bypass = self.cu_transquant_bypass;
         let mut transform_skip = false;
         if self.pps.transform_skip_enabled && !bypass && log2 <= self.pps.log2_max_transform_skip_block_size as usize {
-            transform_skip = cab.decode(CTX_TRANSFORM_SKIP + if c_idx > 0 { 1 } else { 0 }) == 1;
+            transform_skip = cab.decode(CTX_TRANSFORM_SKIP + usize::from(c_idx > 0)) == 1;
         }
         // The range-extension residual tools, all behind one per-slice flag
         // so a stream without them pays a single predictable branch.
@@ -633,10 +645,8 @@ impl<'a, const R: bool> SliceDecoder<'a, R> {
         let scan_idx = if self.cu_intra && (log2 == 2 || (log2 == 3 && (c_idx == 0 || (R && self.cat == 3)))) {
             if (6..=14).contains(&pred_mode_intra) {
                 2
-            } else if (22..=30).contains(&pred_mode_intra) {
-                1
             } else {
-                0
+                usize::from((22..=30).contains(&pred_mode_intra))
             }
         } else {
             0
@@ -753,8 +763,12 @@ impl<'a, const R: bool> SliceDecoder<'a, R> {
 
         for i in (0..=last_sb).rev() {
             let (xs, ys) = (sb_scan[i].0 as usize, sb_scan[i].1 as usize);
-            let right = xs + 1 < nsb && (csbf >> ((xs + 1) * 8 + ys)) & 1 != 0;
-            let below = ys + 1 < nsb && (csbf >> (xs * 8 + ys + 1)) & 1 != 0;
+            // Sub-block coordinates are below `nsb <= 8`, so every bit index of
+            // the 64-bit `csbf` map below is under 64 and the plain shift is
+            // exact: `wrapping_*` drops only the shift-amount check (H-05).
+            debug_assert!(xs < nsb && ys < nsb && nsb <= 8);
+            let right = xs + 1 < nsb && csbf.wrapping_shr(((xs + 1) * 8 + ys) as u32) & 1 != 0;
+            let below = ys + 1 < nsb && csbf.wrapping_shr((xs * 8 + ys + 1) as u32) & 1 != 0;
             let mut infer_sb_dc = false;
             let coded = if i < last_sb && i > 0 {
                 let ctx = CTX_CSBF + (right || below) as usize + if c_idx == 0 { 0 } else { 2 };
@@ -763,7 +777,7 @@ impl<'a, const R: bool> SliceDecoder<'a, R> {
             } else {
                 true
             };
-            csbf |= (coded as u64) << (xs * 8 + ys);
+            csbf |= (coded as u64).wrapping_shl((xs * 8 + ys) as u32);
             let prev_csbf = right as usize | ((below as usize) << 1);
             // Everything the significance context needs from this sub-block,
             // hoisted out of the per-coefficient loop below. `sig_row[n]` is
@@ -833,7 +847,8 @@ impl<'a, const R: bool> SliceDecoder<'a, R> {
                     };
                     if s {
                         sig_pos[nsig & 15] = np as u8;
-                        nsig += 1;
+                        // At most one per position of the 4x4 sub-block: <= 16.
+                        nsig = nsig.wrapping_add(1);
                     }
                     nn_ -= 1;
                 }
@@ -842,7 +857,7 @@ impl<'a, const R: bool> SliceDecoder<'a, R> {
                 continue;
             }
             // coeff_abs_level_greater1_flag (§9.3.4.2.6)
-            let ctx_set = (if i == 0 || c_idx > 0 { 0 } else { 2 }) + if c1 == 0 { 1 } else { 0 };
+            let ctx_set = (if i == 0 || c_idx > 0 { 0 } else { 2 }) + usize::from(c1 == 0);
             c1 = 1;
             // A 16-bit set instead of a 16-byte array, cleared and written per
             // sub-block.
@@ -855,15 +870,19 @@ impl<'a, const R: bool> SliceDecoder<'a, R> {
             // The context SET is fixed for the whole run; only `c1` moves.
             let g1_ctx = gt1_base + ctx_set * 4;
             for &np in sig_pos.iter().take(num_c1) {
-                let b = cab.decode(g1_ctx + c1) == 1;
-                g1 |= (b as u16) << np;
+                // `c1 <= 3` and `g1_ctx < CTX_PAD`, so the context index is a
+                // small sum (and `decode` masks it to the table anyway).
+                let b = cab.decode(g1_ctx.wrapping_add(c1)) == 1;
+                // `np` is a position inside a 4x4 sub-block (below 16), so
+                // the `u16` shift is exact (H-05).
+                g1 |= (b as u16).wrapping_shl(u32::from(np));
                 if b {
                     c1 = 0;
                     if first_g2 == 16 {
                         first_g2 = np as usize;
                     }
                 } else if (1..3).contains(&c1) {
-                    c1 += 1;
+                    c1 = c1.wrapping_add(1);
                 }
             }
             let mut g2 = false;
@@ -885,7 +904,8 @@ impl<'a, const R: bool> SliceDecoder<'a, R> {
             // `wrapping_shl` masks its operand to 0..=31, so `nsigns == 0`
             // shifts by 0; `signs` is then 0 anyway, so the result still reads
             // as all-positive.
-            let mut sbits = cab.bypass_bits(nsigns as u32).wrapping_shl(32 - nsigns as u32);
+            // `nsigns <= 16`.
+            let mut sbits = cab.bypass_bits(nsigns as u32).wrapping_shl(32u32.wrapping_sub(nsigns as u32));
             // coeff_abs_level_remaining. The Rice parameter starts at 0, or
             // at StatCoeff[sbType] / 4 with persistent Rice adaptation (RExt).
             let mut rice = match stat_idx {
@@ -899,7 +919,7 @@ impl<'a, const R: bool> SliceDecoder<'a, R> {
             for k in 0..nsig {
                 let np = sig_pos[k & 15] as usize;
                 let is_g2_pos = first_g2 == np;
-                let base = 1 + ((g1 >> np) & 1) as i32 + (is_g2_pos && g2) as i32;
+                let base = 1 + (g1.wrapping_shr(np as u32) & 1) as i32 + (is_g2_pos && g2) as i32;
                 let threshold = if k < 8 {
                     if is_g2_pos {
                         3
@@ -912,19 +932,28 @@ impl<'a, const R: bool> SliceDecoder<'a, R> {
                 let mut abs = base;
                 if base == threshold {
                     let rem = Self::coeff_remaining(cab, rice)?;
-                    abs += rem;
+                    // `abs <= 3` and `rem <= MAX_COEFF_REMAINING` (2^24).
+                    abs = abs.wrapping_add(rem);
                     if stat_idx.is_some() && first_rem < 0 {
                         first_rem = rem;
                     }
-                    if abs > 3 * (1 << rice) {
-                        rice = (rice + 1).min(rice_cap);
+                    // In `i64`: `cRiceParam` reaches 31 under persistent Rice
+                    // adaptation, where `3 * (1 << rice)` overflows `i32`.
+                    // `rice <= rice_cap <= 31`, so the shift is exact.
+                    if i64::from(abs) > 3i64.wrapping_shl(rice) {
+                        rice = rice.wrapping_add(1).min(rice_cap); // rice <= 31
                     }
                 }
                 let neg = (sbits as i32) < 0;
                 sbits <<= 1;
-                let mut v = if neg { -abs } else { abs };
+                // `1 <= abs <= 2^24 + 3`: the negation is exact.
+                let mut v = if neg { abs.wrapping_neg() } else { abs };
                 if sign_hidden {
-                    sum_abs += abs;
+                    // Only the parity is read, and parity is exact under
+                    // wrapping: intended modular arithmetic. (`abs` is bounded
+                    // by `MAX_COEFF_REMAINING + 3`, so sixteen of them cannot
+                    // reach `i32::MAX` anyway.)
+                    sum_abs = sum_abs.wrapping_add(abs);
                     if k == nsig - 1 && sum_abs & 1 == 1 {
                         v = -v;
                     }
@@ -934,13 +963,23 @@ impl<'a, const R: bool> SliceDecoder<'a, R> {
                 let yc = (ys << 2) + yp;
                 nz_w = nz_w.max(xc + 1);
                 nz_h = nz_h.max(yc + 1);
-                let idx = yc * n + xc;
+                // `xc, yc < n <= 32` (sub-block `< nsb`, position `< 4`), so the
+                // index is below 1024; written wrapping so the per-coefficient
+                // multiply carries no overflow branch (H-05). The slice index
+                // below still bounds-checks it.
+                debug_assert!(xc < n && yc < n, "coefficient ({xc}, {yc}) outside {n}x{n}");
+                let idx = yc.wrapping_mul(n).wrapping_add(xc);
                 let level = v.clamp(-32768, 32767);
                 co[idx] = match dq {
                     None => level,
                     Some((scale, bd_shift, add, m)) => {
+                        // Proved by the operand TYPES, not wrapped blindly:
+                        // `|level| <= 2^15` (the clamp above), `f` is a `u8`
+                        // scaling factor or 16, and `scale` and `add` come from
+                        // `i32`s, so the product is below 2^15 * 2^8 * 2^31 =
+                        // 2^54 and the sum below 2^55 -- far inside `i64`.
                         let f = m.map_or(16, |t| t[idx] as i64);
-                        (((level as i64 * f * scale) + add) >> bd_shift).clamp(itx::COEFF_MIN as i64, itx::COEFF_MAX as i64) as i32
+                        ((level as i64).wrapping_mul(f).wrapping_mul(scale).wrapping_add(add).wrapping_shr(bd_shift as u32)).clamp(itx::COEFF_MIN as i64, itx::COEFF_MAX as i64) as i32
                     }
                 };
             }
@@ -966,24 +1005,49 @@ impl<'a, const R: bool> SliceDecoder<'a, R> {
     }
 
     /// `coeff_abs_level_remaining` (§9.3.3.11), HM's equivalent form.
+    ///
+    /// Evaluated in `u64` and range-checked, because the `u32` form this
+    /// replaced could overflow on a hostile stream: a prefix of 31 with
+    /// `cRiceParam >= 3` gives `(2^28 + 2) << 3 = 2^31 + 16` before a 31-bit
+    /// suffix is added, and persistent Rice adaptation lets `cRiceParam` reach
+    /// 31. Without overflow checks that wrapped into a negative level; with
+    /// them (the release profile since H-05) it would abort. In `u64` the
+    /// largest value is below 2^34, so nothing can wrap, and a value no
+    /// conforming stream can carry is rejected instead: the spec bounds every
+    /// `TransCoeffLevel` by CoeffMinY/CoeffMaxY, at most `2^22` in magnitude
+    /// even with extended precision (§7.4.9.11), so [`MAX_COEFF_REMAINING`]
+    /// leaves a 4x margin. That bound is also what keeps the caller's
+    /// per-coefficient arithmetic (`abs`, `sum_abs`, `2 * first_rem`) far
+    /// from `i32` overflow.
     fn coeff_remaining(cab: &mut Cabac, rice: u32) -> Result<i32> {
         let prefix = cab.bypass_ones(32);
         if prefix >= 32 {
             return Err(Error::invalid("coeff_abs_level_remaining prefix"));
         }
-        if prefix < 3 {
-            Ok(((prefix << rice) + cab.bypass_bits(rice)) as i32)
+        // `prefix < 32`, `rice <= 31` and `l + rice <= 31`, so every shift
+        // amount is below 64 and every sum below 2^34: the `u64` arithmetic
+        // is exact, and written wrapping only to drop the overflow and
+        // shift-amount branches from a per-escape-coefficient path (H-05).
+        debug_assert!(rice <= 31);
+        let v = if prefix < 3 {
+            u64::from(prefix).wrapping_shl(rice).wrapping_add(u64::from(cab.bypass_bits(rice)))
         } else {
             let l = prefix - 3;
-            if l + rice > 31 {
+            let nb = l.wrapping_add(rice);
+            if nb > 31 {
                 return Err(Error::invalid("coeff_abs_level_remaining suffix"));
             }
-            Ok(((((1u32 << l) + 2) << rice) + cab.bypass_bits(l + rice)) as i32)
+            1u64.wrapping_shl(l).wrapping_add(2).wrapping_shl(rice).wrapping_add(u64::from(cab.bypass_bits(nb)))
+        };
+        if v > MAX_COEFF_REMAINING {
+            return Err(Error::invalid("coeff_abs_level_remaining out of range"));
         }
+        Ok(v as i32)
     }
 
     /// §8.6.2–8.6.4 on `self.coeffs`, then adds the residual to the picture.
     #[allow(clippy::too_many_arguments)]
+    #[allow(clippy::unnecessary_wraps)] // one `Result` signature for every syntax step of the CTU decoder: its siblings can fail, and `?` composes them uniformly
     fn reconstruct_residual(&mut self, x0: usize, y0: usize, log2: usize, c_idx: usize, transform_skip: bool, nz_w: usize, nz_h: usize, dc: Option<u16>, ut: Untransformed) -> Result<()> {
         crate::prof_scope!(crate::prof::Stage::Transform);
         if self.ablate.residual {
@@ -1042,5 +1106,59 @@ impl<'a, const R: bool> SliceDecoder<'a, R> {
             None => accel::pixel::add_residual(&mut plane.data[yb * stride + xb..], stride, coeffs, n, n, max),
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A slice payload whose first `bins.len()` bypass bins decode as `bins`.
+    ///
+    /// With the range fixed at 510 (no context-coded bin has run), the engine
+    /// reads a 9-bit offset and then one bit per bypass bin, and the bins are
+    /// exactly the binary digits of `floor(X / 510)` where `X` is the bit
+    /// string read so far. So `X = Q * 510`, with `Q` the bins as an integer,
+    /// encodes them; zero padding feeds whatever the engine reads ahead.
+    fn bypass_payload(bins: &[bool]) -> Vec<u8> {
+        assert!(bins.len() <= 110);
+        let q = bins.iter().fold(0u128, |q, &b| (q << 1) | u128::from(b));
+        let x = q * 510;
+        let bits = 9 + bins.len();
+        let mut out = (x << (128 - bits)).to_be_bytes().to_vec();
+        out.extend_from_slice(&[0; 16]);
+        out
+    }
+
+    fn remaining(bins: &[bool], rice: u32) -> Result<i32> {
+        let data = bypass_payload(bins);
+        let mut cab = Cabac::new(&data, 0, Contexts::init(0, 26));
+        SliceDecoder::<'_, false>::coeff_remaining(&mut cab, rice)
+    }
+
+    #[test]
+    fn coeff_remaining_decodes_ordinary_values() {
+        // prefix 2 (`110`), rice 1, suffix `1`: (2 << 1) + 1.
+        assert_eq!(remaining(&[true, true, false, true], 1).unwrap(), 5);
+        // prefix 4 (`11110`): l = 1, suffix of l + rice = 3 bits `101`:
+        // ((2^1 + 2) << 2) + 5.
+        assert_eq!(remaining(&[true, true, true, true, false, true, false, true], 2).unwrap(), 21);
+    }
+
+    /// The overflow H-05's release overflow checks would have turned into an
+    /// abort: a 31-bin prefix with `cRiceParam = 3` is `(2^28 + 2) << 3 =
+    /// 2^31 + 16` before its 31-bit suffix, which the old `u32` form added and
+    /// overflowed. Now it is evaluated in `u64` and rejected as out of range.
+    #[test]
+    fn coeff_remaining_rejects_an_overflowing_escape() {
+        let mut bins = vec![true; 31];
+        bins.push(false);
+        bins.extend(std::iter::repeat_n(true, 31));
+        assert!(remaining(&bins, 3).is_err());
+        // And at the persistent-Rice ceiling, where `prefix << rice` alone
+        // left `u32`: prefix 2, rice 31, a 31-bit all-ones suffix.
+        let mut bins = vec![true, true, false];
+        bins.extend(std::iter::repeat_n(true, 31));
+        assert!(remaining(&bins, 31).is_err());
     }
 }

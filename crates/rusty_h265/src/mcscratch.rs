@@ -27,8 +27,8 @@ pub(crate) struct McScratch {
 }
 
 impl McScratch {
-    pub fn new() -> McScratch {
-        McScratch {
+    pub fn new() -> Self {
+        Self {
             pred: [vec![0; MAX_PB * MAX_PB], vec![0; MAX_PB * MAX_PB]],
             tmp: vec![0; MAX_PB * (MAX_PB + MAX_MARGIN)],
             pad: vec![0; (MAX_PB + MAX_MARGIN) * (MAX_PB + MAX_MARGIN) + rusty_h265_accel::pixel::PAD_SLACK],
@@ -105,7 +105,7 @@ pub(crate) fn weighted_write(
             crate::accel::pixel::weighted_bi(dst, dst_stride, &pred[0], &pred[1], w, h, w0, w1, (o0 + o1 + 1) << log2wd, log2wd, max);
         }
         (used0, _) => {
-            let l = if used0 { 0 } else { 1 };
+            let l = usize::from(!used0);
             let (wv, ov) = wt(if used0 { e0 } else { e1 });
             crate::accel::pixel::weighted_uni(dst, dst_stride, &pred[l], w, h, wv, ov, log2wd, max);
         }
@@ -154,7 +154,7 @@ mod tests {
     fn pad_footprint2_matches_two_pads() {
         use rusty_h265_accel::pixel::{pad_footprint as pad1, pad_footprint2, PAD_SLACK};
         let (a, mut b) = (plane_with(19, 11), plane_with(19, 11));
-        for v in b.data.iter_mut() {
+        for v in &mut b.data {
             *v = v.wrapping_mul(7).wrapping_add(3) & 1023;
         }
         for y0 in -9i32..14 {

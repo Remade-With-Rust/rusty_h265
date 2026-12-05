@@ -80,7 +80,7 @@ pub const CTX_EXPLICIT_RDPCM_DIR: usize = 161; // 2 (luma, chroma)
 pub const CTX_LOG2_RES_SCALE_ABS: usize = 163; // 8 (4 per chroma component)
 pub const CTX_RES_SCALE_SIGN: usize = 171; // 2 (per chroma component)
 pub const NUM_CTX: usize = 173;
-/// `StatCoeff[0..4]` of persistent Rice adaptation (RExt) live in the
+/// `StatCoeff[0..4]` of persistent Rice adaptation (`RExt`) live in the
 /// context array's padding, so the WPP and dependent-slice storage and
 /// synchronisation (§9.3.2.3/9.3.2.4) carry them with the models, and
 /// `Contexts::init` resets them to 0, as the spec requires.
@@ -265,6 +265,32 @@ static FUSED: [u32; 256 * 4] = build_fused();
 const OFF: u32 = 41;
 const REFILL_AT: i32 = 8;
 
+// The engine's register invariants, and why its per-bin arithmetic is written
+// `wrapping_*` (hardening gate H-05: the release profile has overflow checks
+// ON, and this is the hottest arithmetic in the decoder -- ~4 M context bins
+// per 720p frame-set). None of these operations is modular; each is proved in
+// range by the invariants below, every one of which is a `debug_assert!` at the
+// site that relies on it, so the fuzz campaigns (debug assertions on) check the
+// proof itself on every bin rather than trusting this comment.
+//
+//   R  between bins `256 <= range <= 510` (§9.3.4.3: renormalisation keeps the
+//      9-bit range's top bit set). The largest `RANGE_LPS` entry is 240, so
+//      `range - lps >= 16`, and `terminate`'s `range - 2 >= 254`.
+//   L  between bins `low < range << OFF` (ivlOffset < ivlCurrRange). Every bin
+//      preserves it by construction of the arithmetic decoder; `reinit_at`
+//      establishes it (the clamp there is what makes a hostile 510/511 start
+//      survivable). The one way out is a terminate bin decoding as 1, and every
+//      caller of `terminate` either ends the slice segment or calls
+//      `reinit_at` when it returns true. So `low < 510 << 41 < 2^50`, and the
+//      signed difference in `decode` and every shift of `low` by `n <= 7` stay
+//      far inside 64 bits.
+//   N  a renormalisation shift is `n = lzcnt(range) - 23` with `range` in
+//      `2..=510` after a bin (`>= 16` by R), so `n` is in `0..=4` there and
+//      never above 7 for any range below 512.
+//   C  `refill` is entered with `REFILL_AT - 7 <= cnt < REFILL_AT` (one
+//      renormalisation removes at most 7 bits, a bypass bin 1) or `cnt == 0`
+//      from `reinit_at`, so its shift `OFF - 32 - cnt` is in `2..=9`.
+
 /// The context models alone (for WPP storage/sync, §9.3.2.3 / §9.3.2.4).
 #[derive(Clone)]
 pub struct Contexts(pub [u8; CTX_PAD]);
@@ -283,7 +309,7 @@ impl Contexts {
             let pre = (((m * q) >> 4) + n).clamp(1, 126);
             *c = if pre <= 63 { ((63 - pre) as u8) << 1 } else { (((pre - 64) as u8) << 1) | 1 };
         }
-        Contexts(ctx)
+        Self(ctx)
     }
 }
 
@@ -331,6 +357,15 @@ impl<'a> Cabac<'a> {
         self.refill();
         self.low <<= 9;
         self.cnt -= 9;
+        // §9.3.2.5: a conforming bitstream never starts the engine with
+        // ivlOffset 510 or 511 (>= ivlCurrRange). Such an offset breaks the
+        // `low < range << OFF` invariant every bin relies on: `low` then grew
+        // by one renormalisation per bin until `decode`'s arithmetic
+        // overflowed (found by `decode_nal` with overflow checks). Clamp it
+        // into range; a conforming stream never takes this branch.
+        if self.low >= 510u64 << OFF {
+            self.low = (509u64 << OFF) | (self.low & ((1u64 << OFF) - 1));
+        }
     }
 
     /// The byte at which byte-aligned raw data (PCM samples) begins after a
@@ -353,30 +388,56 @@ impl<'a> Cabac<'a> {
     /// carried ~55 instructions of byte-at-a-time bounds-checked fallback that
     /// runs a few times per slice. It never affected the hot path's speed, only
     /// how much instruction cache the hot path was spread across.
+    ///
+    /// It also advances `byte_pos` itself: past the end of the data that
+    /// addition is the one place the position can grow without a slice to
+    /// bound it, so its overflow check lives here, out of line.
     #[cold]
     #[inline(never)]
-    fn refill_tail(&self) -> u32 {
+    fn refill_tail(&mut self) -> u32 {
         let b = |i: usize| self.data.get(self.byte_pos + i).copied().unwrap_or(0) as u32;
-        (b(0) << 24) | (b(1) << 16) | (b(2) << 8) | b(3)
+        let v = (b(0) << 24) | (b(1) << 16) | (b(2) << 8) | b(3);
+        self.byte_pos += 4;
+        v
     }
 
     #[inline]
     fn refill(&mut self) {
-        let v = match self.data.get(self.byte_pos..self.byte_pos + 4) {
-            Some(c) => u32::from_be_bytes([c[0], c[1], c[2], c[3]]),
+        // `get(pos..)` then `split_first_chunk` rather than `get(pos..pos + 4)`: the
+        // same two length tests, without forming `pos + 4` -- an addition that
+        // carried an overflow branch into each of the ~170 places `decode` is
+        // inlined (H-05, overflow checks on in release).
+        //
+        // The position advance sits in each arm for the same reason. In the hot
+        // arm it is read back from the slice: `rest` is a suffix of `data`, so
+        // `data.len() - rest.len()` cannot underflow and IS `byte_pos + 4` --
+        // no addition, so no overflow branch. The cold arm keeps its own.
+        let v = match self.data.get(self.byte_pos..).and_then(<[u8]>::split_first_chunk::<4>) {
+            Some((c, rest)) => {
+                let v = u32::from_be_bytes(*c);
+                debug_assert_eq!(self.data.len() - rest.len(), self.byte_pos + 4);
+                self.byte_pos = self.data.len().wrapping_sub(rest.len());
+                v
+            }
             None => self.refill_tail(),
         };
-        self.low |= (v as u64) << ((OFF as i32 - 32 - self.cnt) as u32);
-        self.byte_pos += 4;
-        self.cnt += 32;
+        // Invariant C (see `OFF`): the shift is in 2..=9.
+        debug_assert!((0..REFILL_AT).contains(&self.cnt), "refill with cnt={}", self.cnt);
+        let sh = (OFF as i32).wrapping_sub(32).wrapping_sub(self.cnt) as u32;
+        self.low |= (v as u64).wrapping_shl(sh);
+        self.cnt = self.cnt.wrapping_add(32);
     }
 
     #[inline(always)]
     fn renorm(&mut self) {
-        let n = self.range.leading_zeros() - 23;
-        self.range <<= n;
-        self.low <<= n;
-        self.cnt -= n as i32;
+        // Invariants R and N (see `OFF`): `range < 512`, so `n` is in 0..=7,
+        // and `low < 2^50`, so neither shift loses a bit.
+        debug_assert!(self.range > 0 && self.range < 512, "renorm with range={}", self.range);
+        debug_assert!(self.low < 1u64 << 50, "renorm with low={:#x}", self.low);
+        let n = self.range.leading_zeros().wrapping_sub(23);
+        self.range = self.range.wrapping_shl(n);
+        self.low = self.low.wrapping_shl(n);
+        self.cnt = self.cnt.wrapping_sub(n as i32);
         if self.cnt < REFILL_AT {
             self.refill();
         }
@@ -392,7 +453,10 @@ impl<'a> Cabac<'a> {
     /// `low` is a parameter because the bypass runs below hold it in a
     /// register rather than in the struct.
     #[inline(always)]
+    // Without `cabac-trace` the body compiles away; the signature stays so
+    // every call site is the same in both builds.
     #[allow(unused_variables)]
+    #[cfg_attr(not(feature = "cabac-trace"), allow(clippy::unused_self, clippy::needless_pass_by_ref_mut))]
     fn tr(&mut self, kind: &str, low: u64) {
         #[cfg(feature = "cabac-trace")]
         if self.trace {
@@ -416,12 +480,16 @@ impl<'a> Cabac<'a> {
         // no mask on the value, no bounds check. See `build_fused`.
         let e = FUSED[(s << 2) | q];
         let lps = e & 0xFF;
-        debug_assert!(self.range >= 256);
-        self.range -= lps;
+        // Invariants R and L (see `OFF`): `range - lps >= 16`, both operands of
+        // the signed difference are below 2^51, and `mask64` is all ones
+        // exactly when `low >= scaled`, so the subtraction cannot borrow.
+        debug_assert!((256..=510).contains(&self.range), "decode with range={}", self.range);
+        debug_assert!(self.low < (self.range as u64) << OFF, "decode with low >= range << OFF");
+        self.range = self.range.wrapping_sub(lps);
         let scaled = (self.range as u64) << OFF;
-        let mask64 = ((scaled as i64 - self.low as i64 - 1) >> 63) as u64;
+        let mask64 = ((scaled as i64).wrapping_sub(self.low as i64).wrapping_sub(1) >> 63) as u64;
         let mask = mask64 as u32;
-        self.low -= scaled & mask64;
+        self.low = self.low.wrapping_sub(scaled & mask64);
         self.range = self.range.wrapping_add(lps.wrapping_sub(self.range) & mask);
         self.ctx.0[ctx_idx] = ((e >> (8 + (mask & 8))) & 0xFF) as u8;
         let bin = (s as u32 ^ mask) & 1;
@@ -455,7 +523,8 @@ impl<'a> Cabac<'a> {
             accel::census::bump(&accel::census::CABAC_BYPASS_BINS, 1);
         }
         self.low <<= 1;
-        self.cnt -= 1;
+        // Invariant C (see `OFF`): `cnt >= REFILL_AT` between bins.
+        self.cnt = self.cnt.wrapping_sub(1);
         if self.cnt < REFILL_AT {
             self.refill();
         }
@@ -487,7 +556,7 @@ impl<'a> Cabac<'a> {
         for _ in 0..n {
             self.tr("B", low);
             low <<= 1;
-            cnt -= 1;
+            cnt = cnt.wrapping_sub(1); // invariant C: `cnt >= REFILL_AT` here
             if cnt < REFILL_AT {
                 self.low = low;
                 self.cnt = cnt;
@@ -506,7 +575,7 @@ impl<'a> Cabac<'a> {
 
     /// Bypass bins until one decodes 0, or until `max` of them decode 1;
     /// returns how many 1s. This is the unary prefix of
-    /// `coeff_abs_level_remaining` (§9.3.3.11) and of EGk, which between them
+    /// `coeff_abs_level_remaining` (§9.3.3.11) and of `EGk`, which between them
     /// are most of the bypass population on coefficient-heavy content.
     ///
     /// Same loop-invariant treatment as [`bypass_bits`]. The compare stays a
@@ -520,7 +589,7 @@ impl<'a> Cabac<'a> {
         while k < max {
             self.tr("B", low);
             low <<= 1;
-            cnt -= 1;
+            cnt = cnt.wrapping_sub(1); // invariant C: `cnt >= REFILL_AT` here
             if cnt < REFILL_AT {
                 self.low = low;
                 self.cnt = cnt;
@@ -550,7 +619,9 @@ impl<'a> Cabac<'a> {
             accel::census::bump(&accel::census::CABAC_TERM_BINS, 1);
         }
         self.tr("T", self.low);
-        self.range -= 2;
+        // Invariant R (see `OFF`): `range >= 256`.
+        debug_assert!(self.range >= 256, "terminate with range={}", self.range);
+        self.range = self.range.wrapping_sub(2);
         if self.low >= (self.range as u64) << OFF {
             true
         } else {
@@ -576,9 +647,45 @@ mod tests {
         assert_eq!(c.0[CTX_SAO_TYPE], (8 << 1) | 1);
     }
 
+    /// A non-conforming start (`ivlOffset` 510 or 511, which §9.3.2.5 forbids)
+    /// must not break the engine. It used to violate `low < range << OFF`, so
+    /// `low` grew by one renormalisation per bin until `decode`'s `i64`
+    /// comparison overflowed (`decode_nal`, overflow-checked build). Runs in
+    /// the debug test profile, where that overflow is a panic.
+    #[test]
+    fn offset_at_or_above_range_is_survivable() {
+        // `low <<= n` drops high bits silently, so the broken invariant only
+        // surfaced when `low` landed just above 2^63 -- a narrow window, hence
+        // many random buffers rather than one pattern.
+        let mut seed = 0x1234_5678_9abc_def1u64;
+        // Under Miri a reduced count: the question there is UB, not the window.
+        for _ in 0..if cfg!(miri) { 20 } else { 3000 } {
+            let mut data: Vec<u8> = (0..256)
+                .map(|_| {
+                    seed ^= seed << 13;
+                    seed ^= seed >> 7;
+                    seed ^= seed << 17;
+                    seed as u8
+                })
+                .collect();
+            data[0] = 0xFF;
+            data[1] |= 0x80; // first 9 bits all ones: ivlOffset = 511
+            let mut e = Cabac::new(&data, 0, Contexts::init((seed % 3) as usize, 26));
+            for i in 0..600usize {
+                // No terminate bin: inside a CTU a stream decodes hundreds of
+                // context and bypass bins before `end_of_slice_segment_flag`.
+                match i % 4 {
+                    0 | 1 => drop(e.decode((i * 7 + (seed as usize & 31)) % 60)),
+                    2 => drop(e.bypass()),
+                    _ => drop(e.bypass_bits(3)),
+                }
+            }
+        }
+    }
+
     #[test]
     fn table_sizes() {
-        for t in INIT_VALUES.iter() {
+        for t in &INIT_VALUES {
             assert_eq!(t.len(), NUM_CTX);
         }
         assert_eq!(RANGE_LPS[63], [2, 2, 2, 2]);

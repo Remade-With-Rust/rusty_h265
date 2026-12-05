@@ -314,13 +314,13 @@ pub static INTRA_PRED_ANGLE: [i32; 35] = [
 /// `invAngle` by mode 11..=25 (Table 8-5), indexed by `mode - 11`.
 pub static INV_ANGLE: [i32; 15] = [-4096, -1638, -910, -630, -482, -390, -315, -256, -315, -390, -482, -630, -910, -1638, -4096];
 
-/// `QpC` as a function of `qPi` for ChromaArrayType 1 (Table 8-10), qPi 0..=57.
+/// `QpC` as a function of `qPi` for `ChromaArrayType` 1 (Table 8-10), qPi 0..=57.
 pub static CHROMA_QP_420: [u8; 58] = [
     0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 29, 30, 31, 32, 33, 33, 34, 34, 35, 35, 36, 36, 37, 37, 38, 39, 40, 41, 42, 43, 44,
     45, 46, 47, 48, 49, 50, 51,
 ];
 
-/// `QpC` from `qPi` (§8.6.1): Table 8-10 for ChromaArrayType 1, otherwise
+/// `QpC` from `qPi` (§8.6.1): Table 8-10 for `ChromaArrayType` 1, otherwise
 /// `Min(qPi, 51)`. `qpi` is already clipped to `-QpBdOffsetC..=57`.
 #[inline]
 pub fn chroma_qp(qpi: i32, chroma_array_type: u8) -> i32 {
@@ -338,7 +338,7 @@ pub fn chroma_qp(qpi: i32, chroma_array_type: u8) -> i32 {
 /// The corrected table (H.265 v3 onwards, HM 16, FFmpeg): modes 11 and 14
 /// map to 12 and 17. The 2014 edition printed 11 and 16 there, which breaks
 /// the table's own symmetry about mode 10 (9 -> 8 but 11 -> 11); streams
-/// decode bit-exact against FFmpeg only with the corrected values.
+/// decode bit-exact against `FFmpeg` only with the corrected values.
 pub static INTRA_MODE_422: [u8; 35] = [
     0, 1, 2, 2, 2, 2, 3, 5, 7, 8, 10, 12, 13, 15, 17, 18, 19, 20, 21, 22, 23, 23, 24, 24, 25, 25, 26, 27, 27, 28, 28, 29, 29, 30, 31,
 ];

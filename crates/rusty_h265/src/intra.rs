@@ -20,7 +20,7 @@ fn use_kernels() -> bool {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct PredFilters {
     /// §8.4.4.2.3 reference smoothing: luma, and chroma in 4:4:4; off under
-    /// `intra_smoothing_disabled_flag` (RExt).
+    /// `intra_smoothing_disabled_flag` (`RExt`).
     pub smooth: bool,
     /// The 32x32 bilinear form of it (`strong_intra_smoothing_enabled_flag`,
     /// luma only).
@@ -32,10 +32,10 @@ pub struct PredFilters {
 impl PredFilters {
     /// Version 1 luma: smoothing and boundary filters, `strong` as signalled.
     pub const fn luma(strong: bool) -> Self {
-        PredFilters { smooth: true, strong, edge: true }
+        Self { smooth: true, strong, edge: true }
     }
     /// Version 1 (4:2:0) chroma: none of them.
-    pub const CHROMA: Self = PredFilters {
+    pub const CHROMA: Self = Self {
         smooth: false,
         strong: false,
         edge: false,
@@ -72,7 +72,7 @@ pub struct RefSamples {
 
 impl RefSamples {
     pub fn new() -> Self {
-        RefSamples {
+        Self {
             left: [0; 64],
             top: [0; 64],
             corner: 0,
@@ -249,7 +249,7 @@ impl RefSamples {
         // `copy_from_slice` calls per filtered block plus the second write pass,
         // and two 128-byte arrays from this struct.
         let corner_u = corner as u16;
-        let RefSamples { left, top, .. } = self;
+        let Self { left, top, .. } = self;
         let new_corner = ((left[0] as i32 + 2 * corner + top[0] as i32 + 2) >> 2) as u16;
         // `p[-1]` is the corner for both runs.
         let (mut lp, mut tp) = (corner_u, corner_u);
@@ -346,9 +346,13 @@ fn predict_impl<const V1: bool>(
             }
         }
         MODE_DC => {
+            // At most 64 + 2 * 64 samples of 16 bits: below 2^24, so the
+            // running sum cannot overflow `i32` -- wrapping is exact, and keeps
+            // a checked add out of the per-sample loop (H-05).
+            debug_assert!(n <= 64);
             let mut sum = n as i32;
             for i in 0..n {
-                sum += refs.top[i] as i32 + refs.left[i] as i32;
+                sum = sum.wrapping_add(refs.top[i] as i32 + refs.left[i] as i32);
             }
             let dc = sum >> (log2n + 1);
             // Flat only without the edge fix-ups below.
@@ -370,12 +374,18 @@ fn predict_impl<const V1: bool>(
                 }
             }
             if edge_filters && n < 32 {
-                out[0] = ((refs.left[0] as i32 + 2 * dc + refs.top[0] as i32 + 2) >> 2) as u16;
+                // `dc` is a mean of 16-bit samples, so `3 * dc + 2` and every
+                // sum below stay under 2^19; `y * stride` addresses a row of
+                // the block, which lies inside `out`. Proved, so written
+                // wrapping (H-05: per edge sample of every small DC block);
+                // the index is still bounds-checked.
+                let dc3 = dc.wrapping_mul(3).wrapping_add(2);
+                out[0] = ((refs.left[0] as i32 + refs.top[0] as i32 + 2).wrapping_add(dc.wrapping_mul(2)) >> 2) as u16;
                 for x in 1..n {
-                    out[x] = ((refs.top[x] as i32 + 3 * dc + 2) >> 2) as u16;
+                    out[x] = ((refs.top[x] as i32).wrapping_add(dc3) >> 2) as u16;
                 }
                 for y in 1..n {
-                    out[y * stride] = ((refs.left[y] as i32 + 3 * dc + 2) >> 2) as u16;
+                    out[y.wrapping_mul(stride)] = ((refs.left[y] as i32).wrapping_add(dc3) >> 2) as u16;
                 }
             }
         }
@@ -396,7 +406,13 @@ fn predict_impl<const V1: bool>(
             // the kernel touches is `off + 2n + 8`, hence the slack. Carried in
             // `refs` rather than declared here — see the field's doc comment.
             let off = n as i32;
-            let r = |i: i32| -> usize { (i + off) as usize };
+            // `i` runs `-n..=2n` and `off = n <= 64`, and the projection below
+            // multiplies `x` in `-n..=-1` by an `INV_ANGLE` entry of magnitude
+            // at most 4096: every value is far inside `i32`, so these are
+            // written wrapping -- proved by the table ranges, not tolerated --
+            // to keep overflow branches out of the per-sample projection (H-05).
+            debug_assert!(n <= 64);
+            let r = |i: i32| -> usize { i.wrapping_add(off) as usize };
             if mode >= 18 {
                 // main reference = top row, side = left column
                 // Built as slice copies rather than indexed stores: the
@@ -416,7 +432,7 @@ fn predict_impl<const V1: bool>(
                         let inv = INV_ANGLE[(mode - 11) as usize];
                         let mut x = -1;
                         while x >= last {
-                            let idx = -1 + ((x * inv + 128) >> 8);
+                            let idx = (x.wrapping_mul(inv).wrapping_add(128) >> 8).wrapping_sub(1);
                             refb[r(x)] = if idx < 0 { corner as i16 } else { left[idx as usize] as i16 };
                             x -= 1;
                         }
@@ -472,7 +488,7 @@ fn predict_impl<const V1: bool>(
                         let inv = INV_ANGLE[(mode - 11) as usize];
                         let mut x = -1;
                         while x >= last {
-                            let idx = -1 + ((x * inv + 128) >> 8);
+                            let idx = (x.wrapping_mul(inv).wrapping_add(128) >> 8).wrapping_sub(1);
                             refb[r(x)] = if idx < 0 { corner as i16 } else { top[idx as usize] as i16 };
                             x -= 1;
                         }

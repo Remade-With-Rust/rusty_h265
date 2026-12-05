@@ -1,0 +1,53 @@
+# Coverage-guided fuzz targets for the decoder's untrusted-input entry points.
+#
+#   cargo +nightly fuzz run decode_annexb -- -max_len=65536
+#
+# A separate workspace (the `[workspace]` table below), so the nightly-only
+# libFuzzer runtime never enters the published crates' dependency graph.
+# Seeds: `python fuzz/seed.py` (the tracked x265 fixtures plus the first bytes
+# of every JCT-VC conformance stream when `hevc-vectors/` is present).
+[package]
+name = "rusty_h265-fuzz"
+version = "0.0.0"
+publish = false
+edition = "2021"
+
+[package.metadata]
+cargo-fuzz = true
+
+[dependencies]
+libfuzzer-sys = "0.4.12"
+rusty_h265 = { path = "../crates/rusty_h265" }
+# The shared soundness harness names the kernel crate directly.
+rusty_h265-accel = { path = "../crates/rusty_h265-accel" }
+
+[workspace]
+members = ["."]
+
+[[bin]]
+name = "decode_annexb"
+path = "fuzz_targets/decode_annexb.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "decode_nal"
+path = "fuzz_targets/decode_nal.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "parse_params"
+path = "fuzz_targets/parse_params.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "accel_kernels"
+path = "fuzz_targets/accel_kernels.rs"
+test = false
+doc = false
+bench = false

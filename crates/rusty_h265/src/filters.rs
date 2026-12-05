@@ -147,6 +147,12 @@ fn deblock(planes: &mut [Plane; 3], st: &PicState, sps: &Sps, pps: &Pps) {
     let h4 = st.h4;
     let bd_y = sps.bit_depth_luma;
     let bd_c = sps.bit_depth_chroma;
+    // The per-picture constants of the edge loop, formed once: the table
+    // scalings `<< (BitDepth - 8)` and the luma sample maximum used to be
+    // re-derived per edge segment, each with an overflow-checked subtract and
+    // shift-amount check (H-05: release overflow checks are on).
+    let (sh_y, sh_c) = (u32::from(bd_y) - 8, u32::from(bd_c) - 8);
+    let max_y = (1i32 << bd_y) - 1;
     let chroma = sps.chroma_array_type != 0;
     let cat = sps.chroma_array_type;
     // Chroma subsampling per axis, and the chroma edge grid in 4x4 luma
@@ -203,6 +209,7 @@ fn deblock(planes: &mut [Plane; 3], st: &PicState, sps: &Sps, pps: &Pps) {
                 // every position one byte at a time -- 34.6 M visits a clip
                 // for 4 M filtered segments. `xstep` is 1 or 2 and 8 is a
                 // multiple of both, so the parity of `x4` survives the jump.
+                // Cannot fail: the slice is exactly eight bytes.
                 if x4 + 8 <= w4 && u64::from_ne_bytes(row_bs[x4..x4 + 8].try_into().unwrap()) == 0 {
                     x4 += 8;
                     continue;
@@ -214,22 +221,22 @@ fn deblock(planes: &mut [Plane; 3], st: &PicState, sps: &Sps, pps: &Pps) {
                 }
                 let i = y4 * w4 + x4;
                 let p = if dir == 0 { i - 1 } else { i - w4 };
-                let f = &st.ctb_filter[st.ctb_of(x4 * 4, y4 * 4)];
+                // `x4 << 2`, not `x4 * 4`: the same value (x4 < w4) with no overflow branch.
+                let f = &st.ctb_filter[st.ctb_of(x4 << 2, y4 << 2)];
                 let qp = (st.cell[p].qp_y as i32 + st.cell[i].qp_y as i32 + 1) >> 1;
                 let no_p = st.cell[p].filter_bypass != 0;
                 let no_q = st.cell[i].filter_bypass != 0;
 
                 let qb = (qp + ((f.beta_offset_div2 as i32) << 1)).clamp(0, 51);
-                let beta = (BETA_TABLE[qb as usize] as i32) << (bd_y - 8);
+                let beta = (BETA_TABLE[qb as usize] as i32) << sh_y;
                 let qt = (qp + 2 * (b as i32 - 1) + ((f.tc_offset_div2 as i32) << 1)).clamp(0, 53);
-                let tc = (TC_TABLE[qt as usize] as i32) << (bd_y - 8);
+                let tc = (TC_TABLE[qt as usize] as i32) << sh_y;
                 // Compile-time gate: this is the per-EDGE path.
                 if accel::census::ALWAYS {
                     accel::census::arm(&accel::census::RT_DEBLOCK_LUMA);
                 }
                 let pl = &mut planes[0];
-                let (st_, mx) = (pl.stride, (1i32 << bd_y) - 1);
-                accel::deblock::luma_edge(&mut pl.data, st_, x4 * 4, y4 * 4, dir, beta, tc, no_p, no_q, mx);
+                accel::deblock::luma_edge(&mut pl.data, pl.stride, x4 << 2, y4 << 2, dir, beta, tc, no_p, no_q, max_y);
 
                 // Chroma: bS == 2 on the chroma 8-grid. None at all in 4:0:0.
                 //
@@ -265,8 +272,8 @@ fn deblock(planes: &mut [Plane; 3], st: &PicState, sps: &Sps, pps: &Pps) {
                             CHROMA_QP_420[qpi as usize] as i32
                         };
                         let qt = (qpc + 2 + ((f.tc_offset_div2 as i32) << 1)).clamp(0, 53);
-                        let tc = (TC_TABLE[qt as usize] as i32) << (bd_c - 8);
-                        let (xc, yc) = ((x4 * 4) >> sx, (y4 * 4) >> sy);
+                        let tc = (TC_TABLE[qt as usize] as i32) << sh_c;
+                        let (xc, yc) = ((x4 << 2) >> sx, (y4 << 2) >> sy);
                         if lines == 2 {
                             filter_chroma_edge::<2>(&mut planes[c], xc, yc, dir, tc, no_p, no_q, bd_c);
                         } else {
@@ -305,8 +312,13 @@ fn filter_chroma_edge<const L: usize>(pl: &mut Plane, x: usize, y: usize, dir: u
     // §8.7.2.5.5: p1 p0 | q0 q1 across the edge, p0 and q0 written.
     #[inline(always)]
     fn line(p1: i32, p0: i32, q0: i32, q1: i32, tc: i32) -> i32 {
-        ((((q0 - p0) << 2) + p1 - q1 + 4) >> 3).clamp(-tc, tc)
+        ((((q0 - p0) << 2) + p1 - q1 + 4) >> 3).clamp(tc.wrapping_neg(), tc)
     }
+    // `tc` is `TC_TABLE[..] << (BitDepthC - 8)`, at most 24 << 8, so `-tc` and
+    // every `sample +/- d` below (|d| <= tc, samples are `u16`) are exact in
+    // `i32`: proved by the operand ranges, and written wrapping only so the
+    // per-line arithmetic carries no overflow branch (H-05).
+    debug_assert!((0..=24 << 8).contains(&tc), "chroma tc {tc}");
     // Indexing the window by `i * stride + k` leaves the eight inner accesses
     // checked -- LLVM will not relate `3 * stride + k` to a length of
     // `3 * stride + 2`. Splitting the window into rows of an exact length does
@@ -325,10 +337,10 @@ fn filter_chroma_edge<const L: usize>(pl: &mut Plane, x: usize, y: usize, dir: u
             let (p1, p0, q0, q1) = (w[b] as i32, w[b + 1] as i32, w[b + 2] as i32, w[b + 3] as i32);
             let d = line(p1, p0, q0, q1, tc);
             if !no_p {
-                w[b + 1] = (p0 + d).clamp(0, max) as u16;
+                w[b + 1] = p0.wrapping_add(d).clamp(0, max) as u16;
             }
             if !no_q {
-                w[b + 2] = (q0 - d).clamp(0, max) as u16;
+                w[b + 2] = q0.wrapping_sub(d).clamp(0, max) as u16;
             }
         }
     } else {
@@ -340,10 +352,10 @@ fn filter_chroma_edge<const L: usize>(pl: &mut Plane, x: usize, y: usize, dir: u
             let (p1, p0, q0, q1) = (w[k] as i32, w[stride + k] as i32, w[2 * stride + k] as i32, w[3 * stride + k] as i32);
             let d = line(p1, p0, q0, q1, tc);
             if !no_p {
-                w[stride + k] = (p0 + d).clamp(0, max) as u16;
+                w[stride + k] = p0.wrapping_add(d).clamp(0, max) as u16;
             }
             if !no_q {
-                w[2 * stride + k] = (q0 - d).clamp(0, max) as u16;
+                w[2 * stride + k] = q0.wrapping_sub(d).clamp(0, max) as u16;
             }
         }
     }

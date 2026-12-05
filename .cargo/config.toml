@@ -1,0 +1,19 @@
+# Hardening defaults for every build of this workspace (H-04).
+#
+# Linux: full RELRO + immediate binding + non-executable stack for the bundled
+# `rusty_h265` binary, plus frame pointers so a production profile of a hostile
+# stream can be read. PIE is already the default for these targets.
+#
+# Windows MSVC: the linker defaults already give ASLR (/DYNAMICBASE),
+# high-entropy VA and DEP (/NXCOMPAT); the hardening CI job reads them back
+# from the PE header rather than trusting this comment. macOS: platform
+# defaults (PIE, NX) apply.
+#
+# Frame pointers cost the decoder nothing measurable here: every hot kernel is
+# a leaf `#[target_feature]` function.
+
+[target.x86_64-unknown-linux-gnu]
+rustflags = ["-C", "force-frame-pointers=yes", "-C", "link-arg=-Wl,-z,relro,-z,now", "-C", "link-arg=-Wl,-z,noexecstack"]
+
+[target.aarch64-unknown-linux-gnu]
+rustflags = ["-C", "force-frame-pointers=yes", "-C", "link-arg=-Wl,-z,relro,-z,now", "-C", "link-arg=-Wl,-z,noexecstack"]

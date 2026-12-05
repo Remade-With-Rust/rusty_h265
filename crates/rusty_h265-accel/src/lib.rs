@@ -10,7 +10,7 @@
 //!
 //! - `*_scalar` — plain safe Rust. **The oracle and the fallback**, compiled on
 //!   every target, and the only implementation when the `simd` feature is off.
-//! - `*_sse2` / `*_avx2` (x86_64), `*_neon` (aarch64) — the twins. SSE2 and
+//! - `*_sse2` / `*_avx2` (`x86_64`), `*_neon` (aarch64) — the twins. SSE2 and
 //!   NEON are *baseline* on their architectures, so they need no runtime
 //!   detection and no second code path production might never run; AVX2 is
 //!   detected once and cached.
@@ -99,16 +99,14 @@ mod detect {
             Ok("scalar") => {
                 panic!("RH265_ISA=scalar does not select the scalar kernels -- level 0 is the SSE2 rung.                  Build with --no-default-features for a genuinely scalar decoder.")
             }
-            Ok("baseline") | Ok("sse2") => 0,
+            Ok("baseline" | "sse2") => 0,
             Ok("sse41") => 1,
             _ => 2,
         };
         let have = if std::is_x86_feature_detected!("avx2") {
             2
-        } else if std::is_x86_feature_detected!("sse4.1") {
-            1
         } else {
-            0
+            u8::from(std::is_x86_feature_detected!("sse4.1"))
         };
         let forced = FORCED.load(Ordering::Relaxed);
         have.min(cap).min(if forced == u8::MAX { u8::MAX } else { forced })
@@ -182,6 +180,58 @@ pub fn force_isa(cap: Isa) {
         Isa::Avx2 => 2,
     });
     let _ = cap;
+}
+
+/// The slice length a `rows x w` block at `stride` needs -- the index of its
+/// last element plus one -- or `None` when the block is empty or the
+/// arithmetic overflows `usize`.
+///
+/// Every dispatcher's bounds proof goes through this (or [`fits`]) rather than
+/// writing `stride * (h - 1) + w` inline. That expression is evaluated in
+/// release builds without overflow checks, so a hostile stride or a zero
+/// height wraps it to a small number, the length check passes, and a SIMD
+/// kernel walks a raw pointer off the slice -- from a safe `pub fn`. The
+/// decoder never passes such geometry; a downstream caller of this crate can.
+#[inline]
+pub(crate) fn span(stride: usize, rows: usize, w: usize) -> Option<usize> {
+    if rows == 0 || w == 0 {
+        return None;
+    }
+    (rows - 1).checked_mul(stride)?.checked_add(w)
+}
+
+/// `len` covers a `rows x w` block at `stride` (see [`span`]).
+#[inline]
+pub(crate) fn fits(len: usize, stride: usize, rows: usize, w: usize) -> bool {
+    matches!(span(stride, rows, w), Some(n) if n <= len)
+}
+
+/// The element offset of row `row`, column `col` of a block at `stride`: the
+/// pointer arithmetic INSIDE a kernel, after its safe dispatcher has proved the
+/// block's footprint with [`span`]/[`fits`].
+///
+/// Written `wrapping_*` because overflow is impossible here, not because it is
+/// tolerated (hardening gate H-05: the release profile has overflow checks on).
+/// Every call site passes `row < rows` and `col < w` for the footprint its
+/// dispatcher proved, so the result is below `span(stride, rows, w)` -- a value
+/// that was itself computed with `checked_mul`/`checked_add` and compared
+/// against the slice length. The kernel's `# Safety` contract (every access
+/// stays inside that footprint) is the strictly stronger statement: an offset
+/// that overflowed `usize` would already have broken it. The `debug_assert!`
+/// checks the no-overflow half on every call in debug and fuzz builds.
+///
+/// Measured reason it exists: the per-load `(y + k) * stride + x` of the MC
+/// filters is a multiply LLVM strength-reduces into a pointer increment when it
+/// is unchecked, and cannot while each product carries an overflow branch --
+/// `fir_v_avx2` alone carried over a thousand of those branches.
+#[cfg(all(feature = "simd", any(target_arch = "x86_64", target_arch = "aarch64")))]
+#[inline(always)]
+pub(crate) fn at(row: usize, stride: usize, col: usize) -> usize {
+    debug_assert!(
+        row.checked_mul(stride).and_then(|v| v.checked_add(col)).is_some(),
+        "kernel offset ({row}, {col}) at stride {stride} overflows"
+    );
+    row.wrapping_mul(stride).wrapping_add(col)
 }
 
 /// One line for a benchmark's method output, and for the reachability census:

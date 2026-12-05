@@ -148,38 +148,65 @@ mod x86 {
 
     /// `min`/`max` on `i32` lanes are SSE4.1; this kernel targets the SSE2
     /// baseline so every machine gets it, so both are a compare and a select.
+    ///
+    /// # Safety
+    /// Register-only: the CPU must support the instruction set this function
+    /// is compiled for (the x86-64 / aarch64 baseline, or the feature the
+    /// dispatcher detected).
     #[inline(always)]
     unsafe fn min32(a: __m128i, b: __m128i) -> __m128i {
+        // SAFETY: register-only SIMD; the CPU feature is guaranteed by `min32`'s contract.
         unsafe {
             let m = _mm_cmpgt_epi32(a, b);
             _mm_or_si128(_mm_and_si128(m, b), _mm_andnot_si128(m, a))
         }
     }
 
+    /// # Safety
+    /// Register-only: the CPU must support the instruction set this function
+    /// is compiled for (the x86-64 / aarch64 baseline, or the feature the
+    /// dispatcher detected).
     #[inline(always)]
     unsafe fn max32(a: __m128i, b: __m128i) -> __m128i {
+        // SAFETY: register-only SIMD; the CPU feature is guaranteed by `max32`'s contract.
         unsafe {
             let m = _mm_cmpgt_epi32(a, b);
             _mm_or_si128(_mm_and_si128(m, a), _mm_andnot_si128(m, b))
         }
     }
 
+    /// # Safety
+    /// Register-only: the CPU must support the instruction set this function
+    /// is compiled for (the x86-64 / aarch64 baseline, or the feature the
+    /// dispatcher detected).
     #[inline(always)]
     unsafe fn clamp32(v: __m128i, lo: __m128i, hi: __m128i) -> __m128i {
+        // SAFETY: register-only SIMD; the CPU feature is guaranteed by `clamp32`'s contract.
         unsafe { min32(max32(v, lo), hi) }
     }
 
     /// `|v|` without SSSE3's `pabsd`.
+    ///
+    /// # Safety
+    /// Register-only: the CPU must support the instruction set this function
+    /// is compiled for (the x86-64 / aarch64 baseline, or the feature the
+    /// dispatcher detected).
     #[inline(always)]
     unsafe fn abs32(v: __m128i) -> __m128i {
+        // SAFETY: register-only SIMD; the CPU feature is guaranteed by `abs32`'s contract.
         unsafe {
             let s = _mm_srai_epi32(v, 31);
             _mm_sub_epi32(_mm_xor_si128(v, s), s)
         }
     }
 
+    /// # Safety
+    /// Register-only: the CPU must support the instruction set this function
+    /// is compiled for (the x86-64 / aarch64 baseline, or the feature the
+    /// dispatcher detected).
     #[inline(always)]
     unsafe fn sel(mask: __m128i, t: __m128i, f: __m128i) -> __m128i {
+        // SAFETY: register-only SIMD; the CPU feature is guaranteed by `sel`'s contract.
         unsafe { _mm_or_si128(_mm_and_si128(mask, t), _mm_andnot_si128(mask, f)) }
     }
 
@@ -189,13 +216,20 @@ mod x86 {
     /// segment, which are the ones §8.7.2.5.3 reads for its decisions.
     #[inline(always)]
     unsafe fn lanes03(v: __m128i) -> (i32, i32) {
+        // SAFETY: register-only SIMD; the CPU feature is guaranteed by `lanes03`'s contract.
         unsafe { (_mm_cvtsi128_si32(v), _mm_cvtsi128_si32(_mm_shuffle_epi32(v, 0xFF))) }
     }
 
+    /// # Safety
+    /// Every pointer must be valid for the footprint this kernel reads and
+    /// writes (described above; the safe dispatcher proves it with
+    /// overflow-checked arithmetic before calling), and the CPU must support
+    /// the instruction set this function is compiled for.
     #[target_feature(enable = "sse2")]
     #[allow(clippy::too_many_arguments)]
     pub unsafe fn luma_edge_sse2(data: *mut u16, stride: usize, x: usize, y: usize, dir: usize, beta: i32, tc: i32, no_p: bool, no_q: bool, max: i32) {
-        let base = unsafe { data.add(y * stride + x) };
+        // SAFETY: inside `luma_edge_sse2`'s `# Safety` contract: pointer accesses stay in the footprint the dispatcher proved, and the CPU feature is guaranteed.
+        let base = unsafe { data.add(crate::at(y, stride, x)) };
         let z = _mm_setzero_si128();
         let mut t = [z; 8];
 
@@ -203,7 +237,9 @@ mod x86 {
             // Tap `i` is a whole row; the four lines are four adjacent columns,
             // so one 8-byte load per tap already is the layout.
             for (i, slot) in t.iter_mut().enumerate() {
-                let row = unsafe { base.offset((i as isize - 4) * stride as isize) };
+                // SAFETY: inside `luma_edge_sse2`'s `# Safety` contract: pointer accesses stay in the footprint the dispatcher proved, and the CPU feature is guaranteed.
+                let row = unsafe { base.sub(crate::at(4, stride, 0)).add(crate::at(i, stride, 0)) };
+                // SAFETY: inside `luma_edge_sse2`'s `# Safety` contract: pointer accesses stay in the footprint the dispatcher proved, and the CPU feature is guaranteed.
                 *slot = _mm_unpacklo_epi16(unsafe { _mm_loadl_epi64(row as *const __m128i) }, z);
             }
         } else {
@@ -211,7 +247,9 @@ mod x86 {
             // taps of ONE line, which is the transpose of what is wanted.
             let mut r = [z; 4];
             for (k, slot) in r.iter_mut().enumerate() {
-                let p = unsafe { base.add(k * stride).offset(-4) };
+                // SAFETY: inside `luma_edge_sse2`'s `# Safety` contract: pointer accesses stay in the footprint the dispatcher proved, and the CPU feature is guaranteed.
+                let p = unsafe { base.add(crate::at(k, stride, 0)).offset(-4) };
+                // SAFETY: inside `luma_edge_sse2`'s `# Safety` contract: pointer accesses stay in the footprint the dispatcher proved, and the CPU feature is guaranteed.
                 *slot = unsafe { _mm_loadu_si128(p as *const __m128i) };
             }
             let a0 = _mm_unpacklo_epi16(r[0], r[1]);
@@ -243,23 +281,37 @@ mod x86 {
         // second-derivative and flatness terms are four-lane ops on the taps
         // already in registers, and lines 0 and 3 are two lane extractions.
         // Same integer arithmetic, same tests, bit-identical decisions.
+        // SAFETY: register-only SIMD; the CPU feature is guaranteed by `luma_edge_sse2`'s contract.
         let dp = unsafe { abs32(_mm_sub_epi32(_mm_add_epi32(p2, p0), _mm_slli_epi32(p1, 1))) };
+        // SAFETY: register-only SIMD; the CPU feature is guaranteed by `luma_edge_sse2`'s contract.
         let dq = unsafe { abs32(_mm_sub_epi32(_mm_add_epi32(q2, q0), _mm_slli_epi32(q1, 1))) };
+        // SAFETY: register-only SIMD; the CPU feature is guaranteed by `luma_edge_sse2`'s contract.
         let (dp0, dp3) = unsafe { lanes03(dp) };
+        // SAFETY: register-only SIMD; the CPU feature is guaranteed by `luma_edge_sse2`'s contract.
         let (dq0, dq3) = unsafe { lanes03(dq) };
-        let (dpq0, dpq3) = (dp0 + dq0, dp3 + dq3);
-        if dpq0 + dpq3 >= beta {
+        // Every lane value here is a sum of absolute differences of `u16`
+        // samples (at most 4 * 65535 < 2^18), so these sums and doublings stay
+        // below 2^21: exact in `i32` by the sample TYPE, and written wrapping
+        // only because the compiler cannot see a bound through a lane
+        // extraction (H-05: each was an overflow branch per edge segment).
+        debug_assert!([dp0, dp3, dq0, dq3].iter().all(|v| (0..1 << 18).contains(v)));
+        let (dpq0, dpq3) = (dp0.wrapping_add(dq0), dp3.wrapping_add(dq3));
+        if dpq0.wrapping_add(dpq3) >= beta {
             return;
         }
+        // SAFETY: register-only SIMD; the CPU feature is guaranteed by `luma_edge_sse2`'s contract.
         let flat = unsafe { _mm_add_epi32(abs32(_mm_sub_epi32(p3, p0)), abs32(_mm_sub_epi32(q0, q3))) };
+        // SAFETY: register-only SIMD; the CPU feature is guaranteed by `luma_edge_sse2`'s contract.
         let step = unsafe { abs32(_mm_sub_epi32(p0, q0)) };
+        // SAFETY: register-only SIMD; the CPU feature is guaranteed by `luma_edge_sse2`'s contract.
         let (flat0, flat3) = unsafe { lanes03(flat) };
+        // SAFETY: register-only SIMD; the CPU feature is guaranteed by `luma_edge_sse2`'s contract.
         let (step0, step3) = unsafe { lanes03(step) };
         let dsam = |dpq: i32, fl: i32, st: i32| dpq < (beta >> 2) && fl < (beta >> 3) && st < ((5 * tc + 1) >> 1);
-        let strong = dsam(2 * dpq0, flat0, step0) && dsam(2 * dpq3, flat3, step3);
+        let strong = dsam(dpq0.wrapping_mul(2), flat0, step0) && dsam(dpq3.wrapping_mul(2), flat3, step3);
         let side = (beta + (beta >> 1)) >> 3;
-        let dep = dp0 + dp3 < side;
-        let deq = dq0 + dq3 < side;
+        let dep = dp0.wrapping_add(dp3) < side;
+        let deq = dq0.wrapping_add(dq3) < side;
         if census::ALWAYS {
             census::route(strong, &census::RT_DEBLOCK_STRONG, &census::RT_DEBLOCK_WEAK);
         }
@@ -276,13 +328,19 @@ mod x86 {
             let a = _mm_add_epi32(sp, _mm_set1_epi32(2));
             let w = _mm_add_epi32(_mm_add_epi32(_mm_slli_epi32(sp, 1), _mm_add_epi32(p1, q1)), _mm_set1_epi32(4));
             let b = _mm_add_epi32(sp, _mm_set1_epi32(4));
+            // SAFETY: register-only SIMD; the CPU feature is guaranteed by `luma_edge_sse2`'s contract.
             o[3] = unsafe { clamp32(_mm_srai_epi32(_mm_add_epi32(w, u), 3), _mm_sub_epi32(p0, t2), _mm_add_epi32(p0, t2)) };
+            // SAFETY: register-only SIMD; the CPU feature is guaranteed by `luma_edge_sse2`'s contract.
             o[2] = unsafe { clamp32(_mm_srai_epi32(_mm_add_epi32(a, u), 2), _mm_sub_epi32(p1, t2), _mm_add_epi32(p1, t2)) };
             let e1 = _mm_add_epi32(_mm_add_epi32(b, u), _mm_slli_epi32(_mm_add_epi32(p2, p3), 1));
+            // SAFETY: register-only SIMD; the CPU feature is guaranteed by `luma_edge_sse2`'s contract.
             o[1] = unsafe { clamp32(_mm_srai_epi32(e1, 3), _mm_sub_epi32(p2, t2), _mm_add_epi32(p2, t2)) };
+            // SAFETY: register-only SIMD; the CPU feature is guaranteed by `luma_edge_sse2`'s contract.
             o[4] = unsafe { clamp32(_mm_srai_epi32(_mm_add_epi32(w, v), 3), _mm_sub_epi32(q0, t2), _mm_add_epi32(q0, t2)) };
+            // SAFETY: register-only SIMD; the CPU feature is guaranteed by `luma_edge_sse2`'s contract.
             o[5] = unsafe { clamp32(_mm_srai_epi32(_mm_add_epi32(a, v), 2), _mm_sub_epi32(q1, t2), _mm_add_epi32(q1, t2)) };
             let e6 = _mm_add_epi32(_mm_add_epi32(b, v), _mm_slli_epi32(_mm_add_epi32(q2, q3), 1));
+            // SAFETY: register-only SIMD; the CPU feature is guaranteed by `luma_edge_sse2`'s contract.
             o[6] = unsafe { clamp32(_mm_srai_epi32(e6, 3), _mm_sub_epi32(q2, t2), _mm_add_epi32(q2, t2)) };
         } else {
             let maxv = _mm_set1_epi32(max);
@@ -292,20 +350,28 @@ mod x86 {
             let s = _mm_sub_epi32(_mm_add_epi32(da, _mm_slli_epi32(da, 1)), db);
             let delta = _mm_srai_epi32(_mm_add_epi32(_mm_add_epi32(s, _mm_slli_epi32(s, 1)), _mm_set1_epi32(8)), 4);
             // `|delta| < 10*tc` is the one PER-LINE decision, so it is a mask.
+            // SAFETY: register-only SIMD; the CPU feature is guaranteed by `luma_edge_sse2`'s contract.
             let live = _mm_cmpgt_epi32(_mm_set1_epi32(tc * 10), unsafe { abs32(delta) });
+            // SAFETY: register-only SIMD; the CPU feature is guaranteed by `luma_edge_sse2`'s contract.
             let d = unsafe { clamp32(delta, _mm_sub_epi32(z, tcv), tcv) };
+            // SAFETY: register-only SIMD; the CPU feature is guaranteed by `luma_edge_sse2`'s contract.
             o[3] = unsafe { sel(live, clamp32(_mm_add_epi32(p0, d), z, maxv), p0) };
+            // SAFETY: register-only SIMD; the CPU feature is guaranteed by `luma_edge_sse2`'s contract.
             o[4] = unsafe { sel(live, clamp32(_mm_sub_epi32(q0, d), z, maxv), q0) };
             let half = _mm_set1_epi32(tc >> 1);
             let nhalf = _mm_sub_epi32(z, half);
             if dep {
                 let avg = _mm_srai_epi32(_mm_add_epi32(_mm_add_epi32(p2, p0), _mm_set1_epi32(1)), 1);
+                // SAFETY: register-only SIMD; the CPU feature is guaranteed by `luma_edge_sse2`'s contract.
                 let dlt = unsafe { clamp32(_mm_srai_epi32(_mm_add_epi32(_mm_sub_epi32(avg, p1), d), 1), nhalf, half) };
+                // SAFETY: register-only SIMD; the CPU feature is guaranteed by `luma_edge_sse2`'s contract.
                 o[2] = unsafe { sel(live, clamp32(_mm_add_epi32(p1, dlt), z, maxv), p1) };
             }
             if deq {
                 let avg = _mm_srai_epi32(_mm_add_epi32(_mm_add_epi32(q2, q0), _mm_set1_epi32(1)), 1);
+                // SAFETY: register-only SIMD; the CPU feature is guaranteed by `luma_edge_sse2`'s contract.
                 let dlt = unsafe { clamp32(_mm_srai_epi32(_mm_sub_epi32(_mm_sub_epi32(avg, q1), d), 1), nhalf, half) };
+                // SAFETY: register-only SIMD; the CPU feature is guaranteed by `luma_edge_sse2`'s contract.
                 o[5] = unsafe { sel(live, clamp32(_mm_add_epi32(q1, dlt), z, maxv), q1) };
             }
         }
@@ -325,7 +391,9 @@ mod x86 {
 
         if dir == 1 {
             for i in 1..7usize {
-                let row = unsafe { base.offset((i as isize - 4) * stride as isize) };
+                // SAFETY: inside `luma_edge_sse2`'s `# Safety` contract: pointer accesses stay in the footprint the dispatcher proved, and the CPU feature is guaranteed.
+                let row = unsafe { base.sub(crate::at(4, stride, 0)).add(crate::at(i, stride, 0)) };
+                // SAFETY: inside `luma_edge_sse2`'s `# Safety` contract: pointer accesses stay in the footprint the dispatcher proved, and the CPU feature is guaranteed.
                 unsafe { _mm_storel_epi64(row as *mut __m128i, _mm_packs_epi32(o[i], o[i])) };
             }
         } else {
@@ -342,7 +410,9 @@ mod x86 {
             let d = _mm_unpackhi_epi32(o[6], o[7]);
             let hi = [_mm_unpacklo_epi64(a, c), _mm_unpackhi_epi64(a, c), _mm_unpacklo_epi64(b, d), _mm_unpackhi_epi64(b, d)];
             for k in 0..4usize {
-                let p = unsafe { base.add(k * stride).offset(-4) };
+                // SAFETY: inside `luma_edge_sse2`'s `# Safety` contract: pointer accesses stay in the footprint the dispatcher proved, and the CPU feature is guaranteed.
+                let p = unsafe { base.add(crate::at(k, stride, 0)).offset(-4) };
+                // SAFETY: inside `luma_edge_sse2`'s `# Safety` contract: pointer accesses stay in the footprint the dispatcher proved, and the CPU feature is guaranteed.
                 unsafe { _mm_storeu_si128(p as *mut __m128i, _mm_packs_epi32(lo[k], hi[k])) };
             }
         }
@@ -350,6 +420,7 @@ mod x86 {
 }
 
 /// Bring-up switch: `RH265_SCALAR_DEBLOCK=1` forces the scalar twin.
+#[cfg_attr(not(all(feature = "simd", target_arch = "x86_64")), allow(dead_code))] // only the x86-64 SIMD dispatch consults it
 fn scalar_deblock() -> bool {
     use std::sync::OnceLock;
     static ON: OnceLock<bool> = OnceLock::new();
@@ -366,7 +437,9 @@ pub fn luma_edge(data: &mut [u16], stride: usize, x: usize, y: usize, dir: usize
     // horizontal edges touch column `x ..= x+3` on rows `y-4 ..= y+3`.
     // (`x >= 4` is a vertical-edge condition only: a horizontal edge at x = 0
     // -- every picture's left column -- is legal and its footprint starts at x.)
-    let ok = x + 4 <= stride && (y + 4) * stride <= data.len() && if dir == 0 { x >= 4 } else { y >= 4 };
+    // Overflow-checked: a safe `pub fn` must stay sound for any arguments,
+    // and `(y + 4) * stride` wraps in release builds.
+    let ok = x.checked_add(4).is_some_and(|e| e <= stride) && y.checked_add(4).and_then(|r| r.checked_mul(stride)).is_some_and(|n| n <= data.len()) && if dir == 0 { x >= 4 } else { y >= 4 };
     debug_assert!(ok, "deblock bounds: dir={dir} x={x} y={y} stride={stride} len={}", data.len());
 
     #[cfg(all(feature = "simd", target_arch = "x86_64"))]

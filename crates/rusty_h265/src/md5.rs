@@ -27,7 +27,7 @@ impl Default for Md5 {
 
 impl Md5 {
     pub fn new() -> Self {
-        Md5 {
+        Self {
             state: [0x67452301, 0xefcdab89, 0x98badcfe, 0x10325476],
             buf: [0; 64],
             buf_len: 0,

@@ -15,10 +15,10 @@ pub enum SliceType {
 
 impl SliceType {
     pub fn is_intra(self) -> bool {
-        self == SliceType::I
+        self == Self::I
     }
     pub fn is_b(self) -> bool {
-        self == SliceType::B
+        self == Self::B
     }
 }
 
@@ -86,7 +86,7 @@ pub struct SliceHeader {
     pub slice_qp_delta: i32,
     pub cb_qp_offset: i32,
     pub cr_qp_offset: i32,
-    /// `cu_chroma_qp_offset_enabled_flag` (RExt).
+    /// `cu_chroma_qp_offset_enabled_flag` (`RExt`).
     pub cu_chroma_qp_offset_enabled: bool,
     pub deblocking_filter_disabled: bool,
     pub beta_offset_div2: i32,
@@ -146,11 +146,11 @@ fn parse_pred_weight_table(r: &mut BitReader, sps: &Sps, sh: &SliceHeader) -> Re
         let n = if list == 0 { sh.num_ref_idx_l0_active } else { sh.num_ref_idx_l1_active } as usize;
         let mut luma_flags = vec![false; n];
         let mut chroma_flags = vec![false; n];
-        for f in luma_flags.iter_mut() {
+        for f in &mut luma_flags {
             *f = r.read_flag()?;
         }
         if sps.chroma_array_type != 0 {
-            for f in chroma_flags.iter_mut() {
+            for f in &mut chroma_flags {
                 *f = r.read_flag()?;
             }
         }
@@ -321,7 +321,12 @@ pub fn parse_slice_header<'a>(r: &mut BitReader, nal: &NalHeader, sps_by_pps: &d
                         } else {
                             0
                         };
-                        sps.lt_ref_pics[idx]
+                        // `lt_idx_sps` is read in Ceil(Log2(n)) bits, which can
+                        // name an entry past the SPS's list (18 entries, 5 bits:
+                        // up to 31). It indexed the list directly and panicked
+                        // on such a stream (found by the `parse_params` fuzz
+                        // target; reachable from `Decoder::push_annexb`).
+                        *sps.lt_ref_pics.get(idx).ok_or_else(|| Error::invalid("lt_idx_sps past num_long_term_ref_pics_sps"))?
                     } else {
                         let lsb = r.read_bits(sps.log2_max_poc_lsb as u32)?;
                         (lsb, r.read_flag()?)

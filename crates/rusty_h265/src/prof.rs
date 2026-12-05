@@ -151,8 +151,8 @@ pub struct Scope {
 
 impl Scope {
     #[inline(always)]
-    fn start_raw() -> Scope {
-        Scope {
+    fn start_raw() -> Self {
+        Self {
             t: std::time::Instant::now(),
             stage: 0,
         }
@@ -167,9 +167,9 @@ impl Scope {
     }
 
     #[inline(always)]
-    pub fn new(stage: Stage) -> Option<Scope> {
+    pub fn new(stage: Stage) -> Option<Self> {
         if enabled() {
-            Some(Scope {
+            Some(Self {
                 t: std::time::Instant::now(),
                 stage: stage as usize,
             })

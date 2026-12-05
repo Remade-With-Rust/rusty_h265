@@ -17,7 +17,7 @@ pub struct Plane {
 
 impl Plane {
     pub fn new(width: usize, height: usize) -> Self {
-        Plane {
+        Self {
             width,
             height,
             stride: width,
@@ -25,14 +25,37 @@ impl Plane {
         }
     }
 
+    // `get`/`set` take a position inside the plane, so `y * stride + x` is
+    // below `data.len()` (allocated as `width * height` with checked
+    // arithmetic): wrapping because overflow is impossible, not tolerated
+    // (H-05). The `debug_assert!` is the premise; the index still bounds-checks.
     #[inline]
     pub fn get(&self, x: usize, y: usize) -> u16 {
-        self.data[y * self.stride + x]
+        debug_assert!(x < self.stride && y < self.height, "Plane::get({x}, {y}) outside {}x{}", self.stride, self.height);
+        self.data[y.wrapping_mul(self.stride).wrapping_add(x)]
     }
 
     #[inline]
     pub fn set(&mut self, x: usize, y: usize, v: u16) {
-        self.data[y * self.stride + x] = v;
+        debug_assert!(x < self.stride && y < self.height, "Plane::set({x}, {y}) outside {}x{}", self.stride, self.height);
+        self.data[y.wrapping_mul(self.stride).wrapping_add(x)] = v;
+    }
+
+    /// Copies `out.len()` samples down column `x`, starting at row `y`.
+    ///
+    /// One bounds check on the whole strided run, then a `step_by` walk with
+    /// no index arithmetic per sample. `get` in a loop formed `y * stride + x`
+    /// for every sample, and with release overflow checks on (H-05) that was a
+    /// checked multiply per intra reference sample. Panics exactly where the
+    /// `get` loop did: on a run that leaves the plane.
+    #[inline]
+    pub fn column_into(&self, x: usize, y: usize, out: &mut [u16]) {
+        let Some(last) = out.len().checked_sub(1) else { return };
+        let start = y * self.stride + x;
+        let run = &self.data[start..=start + last * self.stride];
+        for (o, &s) in out.iter_mut().zip(run.iter().step_by(self.stride)) {
+            *o = s;
+        }
     }
 
     #[inline]
@@ -105,7 +128,7 @@ impl Picture {
             2 => (width.div_ceil(2), height),
             _ => (width, height),
         };
-        Picture {
+        Self {
             planes: [Plane::new(width, height), Plane::new(cw, ch), Plane::new(cw, ch)],
             bit_depth_luma,
             bit_depth_chroma,

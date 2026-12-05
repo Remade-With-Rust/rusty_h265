@@ -1,10 +1,10 @@
-//! 4:0:0 (monochrome) decode, gated bit-exact against FFmpeg 9.1.
+//! 4:0:0 (monochrome) decode, gated bit-exact against `FFmpeg` 9.1.
 //!
-//! Each fixture is a small 4:0:0 stream; the expected md5 is of FFmpeg's
+//! Each fixture is a small 4:0:0 stream; the expected md5 is of `FFmpeg`'s
 //! `-pix_fmt gray` / `gray10le` output over the whole stream, which is the
 //! layout `Frame::write_yuv` writes for a monochrome picture. Every fixture
 //! also carries an MD5 decoded-picture-hash SEI per picture (x265 `hash=1`),
-//! which the decoder checks independently of FFmpeg.
+//! which the decoder checks independently of `FFmpeg`.
 //!
 //! The full corpus (x265 and kvazaar: intra/inter, QP 4..51, WPP, tiles,
 //! slices, deblocking and SAO on/off, odd sizes, 8 and 10 bit) is described in

@@ -66,7 +66,7 @@ fn main() {
     if let Some(i) = args.iter().position(|a| a == "--isa") {
         match args.get(i + 1).map(String::as_str) {
             Some("sse41") => rusty_h265::accel::force_isa(rusty_h265::accel::Isa::Sse41),
-            Some("baseline") | Some("sse2") => rusty_h265::accel::force_isa(rusty_h265::accel::Isa::Baseline),
+            Some("baseline" | "sse2") => rusty_h265::accel::force_isa(rusty_h265::accel::Isa::Baseline),
             Some("avx2") | None => {}
             Some(other) => {
                 eprintln!("--isa: expected avx2, sse41 or baseline, got {other:?}");
@@ -115,7 +115,7 @@ fn main() {
     let first_sei = dec.sei_results.first().map_or("none", |r| if r.1 { "ok" } else { "bad" });
     let line = format!(
         "frames={} errors={} decode_ms={} width={} height={} bit_depth={} pictures={} slices={} skipped_rasl={} generated_refs={} sei_checked={} sei_mismatch={} first_sei={} alloc={} isa={}",
-        FRAMES.with(|f| f.get()),
+        FRAMES.with(std::cell::Cell::get),
         s.errors,
         ms,
         w,
@@ -203,7 +203,7 @@ fn main() {
     // 6 ms against ffmpeg's 734 ms, and reported us **46x faster**. The number
     // was not wrong about the clock; it was wrong about what had happened, and
     // nothing in the exit status said so. Scripts read exit codes.
-    if FRAMES.with(|f| f.get()) == 0 || s.errors > 0 {
+    if FRAMES.with(std::cell::Cell::get) == 0 || s.errors > 0 {
         std::process::exit(1);
     }
 }
