@@ -599,7 +599,8 @@ mod tests {
         // surfaced when `low` landed just above 2^63 -- a narrow window, hence
         // many random buffers rather than one pattern.
         let mut seed = 0x1234_5678_9abc_def1u64;
-        for _ in 0..3000 {
+        // Under Miri a reduced count: the question there is UB, not the window.
+        for _ in 0..if cfg!(miri) { 20 } else { 3000 } {
             let mut data: Vec<u8> = (0..256)
                 .map(|_| {
                     seed ^= seed << 13;

@@ -92,6 +92,7 @@ version = "0.0.0"
 dependencies = [
  "libfuzzer-sys",
  "rusty_h265",
+ "rusty_h265-accel",
 ]
 
 [[package]]

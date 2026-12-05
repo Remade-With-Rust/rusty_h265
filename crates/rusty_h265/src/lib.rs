@@ -113,6 +113,7 @@ mod silent_zero_guards {
     /// Every counter the census declares must be handed to `bump`, `route` or
     /// `arm` somewhere that is not the declaration itself.
     #[test]
+    #[cfg_attr(miri, ignore = "reads the source tree; Miri isolation blocks filesystem access")]
     fn every_census_counter_is_actually_incremented() {
         let files = rust_sources();
         assert!(files.len() > 5, "source walk found nothing; the guard would pass vacuously");
@@ -158,6 +159,7 @@ mod silent_zero_guards {
     /// consulted, so with the switch on, the scalar arm still reported `SIMD`.
     /// A dispatcher that consults a switch must consult it in the census too.
     #[test]
+    #[cfg_attr(miri, ignore = "reads the source tree; Miri isolation blocks filesystem access")]
     fn census_predicates_consult_the_same_switches_as_the_dispatch() {
         for p in rust_sources() {
             let t = std::fs::read_to_string(&p).unwrap_or_default();

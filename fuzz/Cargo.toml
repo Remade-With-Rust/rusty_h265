@@ -18,6 +18,8 @@ cargo-fuzz = true
 [dependencies]
 libfuzzer-sys = "0.4.12"
 rusty_h265 = { path = "../crates/rusty_h265" }
+# The shared soundness harness names the kernel crate directly.
+rusty_h265-accel = { path = "../crates/rusty_h265-accel" }
 
 [workspace]
 members = ["."]
