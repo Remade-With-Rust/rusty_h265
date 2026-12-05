@@ -331,6 +331,15 @@ impl<'a> Cabac<'a> {
         self.refill();
         self.low <<= 9;
         self.cnt -= 9;
+        // §9.3.2.5: a conforming bitstream never starts the engine with
+        // ivlOffset 510 or 511 (>= ivlCurrRange). Such an offset breaks the
+        // `low < range << OFF` invariant every bin relies on: `low` then grew
+        // by one renormalisation per bin until `decode`'s arithmetic
+        // overflowed (found by `decode_nal` with overflow checks). Clamp it
+        // into range; a conforming stream never takes this branch.
+        if self.low >= 510u64 << OFF {
+            self.low = (509u64 << OFF) | (self.low & ((1u64 << OFF) - 1));
+        }
     }
 
     /// The byte at which byte-aligned raw data (PCM samples) begins after a
@@ -577,6 +586,41 @@ mod tests {
         assert_eq!(c.0[CTX_SPLIT_CU], 0);
         // initValue 200: slope 12 → m = 15, offset 8 → n = 48; qp 26 → (390>>4)=24 → 72 → state 8 mps 1
         assert_eq!(c.0[CTX_SAO_TYPE], (8 << 1) | 1);
+    }
+
+    /// A non-conforming start (`ivlOffset` 510 or 511, which §9.3.2.5 forbids)
+    /// must not break the engine. It used to violate `low < range << OFF`, so
+    /// `low` grew by one renormalisation per bin until `decode`'s `i64`
+    /// comparison overflowed (`decode_nal`, overflow-checked build). Runs in
+    /// the debug test profile, where that overflow is a panic.
+    #[test]
+    fn offset_at_or_above_range_is_survivable() {
+        // `low <<= n` drops high bits silently, so the broken invariant only
+        // surfaced when `low` landed just above 2^63 -- a narrow window, hence
+        // many random buffers rather than one pattern.
+        let mut seed = 0x1234_5678_9abc_def1u64;
+        for _ in 0..3000 {
+            let mut data: Vec<u8> = (0..256)
+                .map(|_| {
+                    seed ^= seed << 13;
+                    seed ^= seed >> 7;
+                    seed ^= seed << 17;
+                    seed as u8
+                })
+                .collect();
+            data[0] = 0xFF;
+            data[1] |= 0x80; // first 9 bits all ones: ivlOffset = 511
+            let mut e = Cabac::new(&data, 0, Contexts::init((seed % 3) as usize, 26));
+            for i in 0..600usize {
+                // No terminate bin: inside a CTU a stream decodes hundreds of
+                // context and bypass bins before `end_of_slice_segment_flag`.
+                match i % 4 {
+                    0 | 1 => drop(e.decode((i * 7 + (seed as usize & 31)) % 60)),
+                    2 => drop(e.bypass()),
+                    _ => drop(e.bypass_bits(3)),
+                }
+            }
+        }
     }
 
     #[test]

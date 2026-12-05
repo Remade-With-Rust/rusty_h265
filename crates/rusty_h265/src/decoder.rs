@@ -345,7 +345,16 @@ impl Decoder {
         } else if self.skipping_picture {
             return Ok(());
         }
-        let lookup = |id: u8| self.lookup(id);
+        // A continuation segment is parsed against the parameter sets the
+        // picture ACTIVATED, not whatever now sits in the tables: an SPS or PPS
+        // re-sent mid-picture under the same id (legal only with identical
+        // content) used to validate `slice_segment_address` against the new
+        // picture size while the CTU loop indexed the old picture's tile maps
+        // -- an index panic on a hostile stream (`decode_annexb`).
+        let lookup = |id: u8| match &self.cur {
+            Some(c) if !first && id == c.pps.id => Some((&*c.sps, &*c.pps)),
+            _ => self.lookup(id),
+        };
         let prev = self.cur.as_ref().and_then(|c| c.last_indep_header.as_ref());
         let sh = parse_slice_header(&mut r, hdr, &lookup, prev)?;
         if first {

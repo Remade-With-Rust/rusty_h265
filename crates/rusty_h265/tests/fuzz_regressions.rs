@@ -69,7 +69,9 @@ fn replay_params(data: &[u8]) {
         _ => {
             let mut parts = body.splitn(3, |&b| b == 0xA5);
             let (Some(s), Some(p)) = (parts.next(), parts.next()) else { return };
-            let (Ok(sps), Ok(pps)) = (parse_sps(&unescape(s).data), parse_pps(&unescape(p).data)) else { return };
+            let (Ok(sps), Ok(pps)) = (parse_sps(&unescape(s).data), parse_pps(&unescape(p).data)) else {
+                return;
+            };
             let _ = TileLayout::new(&sps, &pps);
             if let Some(sh) = parts.next() {
                 let Some(hdr) = NalHeader::parse(sh) else { return };
@@ -103,4 +105,64 @@ fn every_past_fuzz_crash_decodes_cleanly() {
         n += 1;
     }
     assert!(n >= 4, "regression corpus went missing: {n} files replayed");
+}
+
+/// A parameter set re-sent mid-picture under the active id, with different
+/// content, must not desynchronise the slice header from the picture.
+///
+/// `decode_annexb` (2026-12-04, overflow-checked build) panicked with an index
+/// of 195 into a 104-entry `rs_to_ts`: a continuation slice was parsed (and its
+/// `slice_segment_address` range-checked) against the NEW SPS in the table,
+/// then decoded into the picture built from the OLD one. Spliced here from the
+/// fixtures: start a picture from one stream, re-send another stream's
+/// SPS/PPS, then feed that stream's slices as continuation segments.
+#[test]
+fn parameter_set_swapped_mid_picture_does_not_panic() {
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests").join("fixtures");
+    let mut fx: Vec<_> = std::fs::read_dir(dir)
+        .unwrap()
+        .flatten()
+        .map(|e| e.path())
+        .filter(|p| p.extension().is_some_and(|x| x == "hevc"))
+        .collect();
+    fx.sort();
+    let streams: Vec<Vec<u8>> = fx.iter().map(|p| std::fs::read(p).unwrap()).collect();
+    let ty = |n: &[u8]| (n[0] >> 1) & 0x3f;
+    let mut cases = 0;
+    for a in &streams {
+        for b in &streams {
+            let na = split_annex_b(a);
+            let nb = split_annex_b(b);
+            for flip in 0..64u8 {
+                let mut dec = Decoder::new();
+                dec.max_luma_samples = 1 << 20;
+                // Stream A up to and including its first slice: a picture is open.
+                for n in &na {
+                    let _ = dec.push_nal(n, None);
+                    if ty(n) < 32 {
+                        break;
+                    }
+                }
+                // B's parameter sets under the same ids, mid-picture.
+                for n in nb.iter().filter(|n| (32..=34).contains(&ty(n))) {
+                    let _ = dec.push_nal(n, None);
+                }
+                // B's first few slices as continuation segments of A's picture.
+                for n in nb.iter().filter(|n| ty(n) < 32 && n.len() > 3).take(3) {
+                    let mut s = n.to_vec();
+                    // Clear first_slice_segment_in_pic_flag and keep the next two
+                    // bits (no_output_of_prior_pics, and `slice_pic_parameter_set_id`
+                    // = 0's single `1`), so the PPS still resolves; vary the bits
+                    // that become `slice_segment_address`.
+                    s[2] = (s[2] & 0x60) | (flip & 0x1f);
+                    s[3] ^= (flip >> 5) << 7;
+                    let _ = dec.push_nal(&s, None);
+                }
+                dec.flush();
+                while dec.next_frame().is_ok() {}
+                cases += 1;
+            }
+        }
+    }
+    assert!(cases >= 4000);
 }

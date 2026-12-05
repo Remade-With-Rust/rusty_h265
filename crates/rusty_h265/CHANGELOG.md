@@ -27,6 +27,18 @@ written, time-bounded waiver. Still 147/147 JCT-VC HEVC_v1 bit-exact.
   naming an entry past the list panicked the decoder. Now
   `Error::InvalidData`. Found by the `parse_params` fuzz target. Regression
   input: `tests/fuzz_regressions/params-*`.
+- **Panic on a parameter set re-sent mid-picture.** A continuation slice was
+  parsed against the SPS/PPS currently in the tables but decoded into the
+  picture built from the activated ones; a re-sent SPS with a larger picture
+  let `slice_segment_address` pass validation and index past the picture's
+  tile maps. Continuation segments now parse against the activated sets, and
+  the CTU loop checks the address locally. Found by `decode_annexb`.
+- **Arithmetic overflow on a non-conforming CABAC start.** An initial
+  `ivlOffset` of 510 or 511 (forbidden by §9.3.2.5) broke the engine's
+  `offset < range` invariant; with overflow checks on this panicked, without
+  them it decoded garbage. The offset is now clamped into range at
+  (re)initialisation; conforming streams are unaffected. Found by
+  `decode_nal`.
 - New `Decoder::max_luma_samples` (default `DEFAULT_MAX_LUMA_SAMPLES`, the
   level 6.2 maximum of 35,651,584 luma samples): pictures larger than the limit
   are refused with `Error::Unsupported` at activation instead of being

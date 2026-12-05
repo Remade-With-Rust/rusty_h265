@@ -488,7 +488,10 @@ impl<'a, const R: bool> SliceDecoder<'a, R> {
     /// §7.3.8.1 `slice_segment_data()`: decodes every CTU of the segment.
     pub fn decode(mut self) -> Result<()> {
         let mut rs = self.sh.segment_address as usize;
-        let mut ts = self.tiles.rs_to_ts[rs] as usize;
+        // Checked once per segment: the header was validated against the
+        // picture's SPS, and this keeps that a local fact rather than a
+        // distant one.
+        let mut ts = *self.tiles.rs_to_ts.get(rs).ok_or_else(|| Error::invalid("slice_segment_address outside the picture"))? as usize;
         let wpp = self.pps.entropy_coding_sync_enabled;
         // §9.3.1: a dependent slice segment continues the previous segment's
         // context variables — unless it starts at the first CTB of a tile
