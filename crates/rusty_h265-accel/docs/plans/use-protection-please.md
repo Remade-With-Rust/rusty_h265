@@ -73,7 +73,7 @@ Evidence; excluded from the totals).
 | H-16 | ★ `unsafe` isolated, SAFETY-commented, inventoried | Completed | `UNSAFE.md` (audited 2026-12-04): three classes (raw-pointer SIMD loads/stores, register-only intrinsics, one same-layout `u16`→`i16` view), per-file counts, 27 dispatchers. All 655 `unsafe {}` blocks carry a `// SAFETY:` comment and all 88 `unsafe fn` a `# Safety` section (pattern rules R1/R2, 0 violations, CI-enforced). The dispatchers were audited by hand and rewritten to prove footprints with overflow-checked arithmetic (finding 1 below) | |
 | H-17 | Arithmetic safety explicit | Completed | every footprint proof goes through `span`/`fits`/`edge_in_bounds`/`reach`/`pad_geometry_ok` (checked mul/add, rejects empty and wrapping geometry); pattern rule R6 forbids the old unchecked `len() >= s * (h - 1) + w` form; `pad_footprint`'s `i32` coordinate arithmetic is range-guarded | |
 | H-18 | ★ No `unwrap`/`expect`/panic on untrusted paths; typed errors | Completed | no `unwrap`/`expect` in library code; a dispatcher handed geometry that does not fit routes to the scalar twin, whose slice indexing panics on a malformed **call** (documented contract, not reachable from the decoder: the decoder fuzz campaign drives every kernel through real streams with 0 panics) | |
-| H-19 | Input validation — external bytes treated as hostile | Completed | every dispatcher validates slice lengths, strides, sizes, offsets and directions before any raw-pointer access; intra kernels additionally require power-of-two block sizes; SAO edge directions must be unit steps | |
+| H-19 | Input validation — external bytes treated as hostile | Completed | every dispatcher validates slice lengths, strides, sizes, offsets and directions before any raw-pointer access; intra kernels additionally require power-of-two block sizes and a reference footprint whose low end stays in `refb` (angle in `-32..=32`); SAO edge directions must be unit steps | |
 | H-20 | ★ Secrets zeroized; never logged | N/A | no key material, credentials or personal data | |
 | H-21 | Concurrency discipline | Completed | no threads, no `static mut`, no `unsafe impl Send/Sync`; global state is relaxed atomics (ISA cache, census counters) and `OnceLock` switches | |
 
@@ -87,16 +87,16 @@ Evidence; excluded from the totals).
 
 | ID | Gate | Status | Evidence | Target |
 |---|---|---|---|---|
-| H-23 | ★ Tests pass under Miri | Incomplete | Miri run in progress | |
-| H-24 | Critical paths pass the sanitizers (ASan/MSan/TSan) | Incomplete | ASan (Windows MSVC, nightly): `dispatch_soundness` sweep 60,000 adversarial calls + `footprint_exact` clean; decoder fuzz campaign is ASan-instrumented (found the FIR-tail over-read); CI runs the suites under ASan per PR. TSan not applicable (no threads); MSan not run | |
-| H-25 | `cargo careful test` green | Incomplete | not run in this pass | |
+| H-23 | ★ Tests pass under Miri | Completed | `cargo +nightly miri test -p rusty_h265-accel --lib`, one process per test (Windows, nightly-2026-11-10, 2026-12-04): **SIMD path 31 passed** (Miri reports no AVX2/SSE4.1, so the SSE2 kernels and their raw-pointer loads/stores run under the interpreter), **scalar path (`--no-default-features`) 30 passed**; in both, 1 ignored (a timing bench) and `interp_chroma2_matches_two_calls` exceeded 20 min under the interpreter (now `cfg_attr(miri, ignore)`; `interp_chroma_matches_scalar` covers the same kernels). Weekly Miri job in `hardening.yml` | |
+| H-24 | Critical paths pass the sanitizers (ASan/MSan/TSan) | Incomplete | ASan (Windows MSVC, nightly): `dispatch_soundness` sweep 400,000 per CI run on Linux (it found the angular low-end read; clean since the fix) + 60,000 locally on Windows adversarial calls + `footprint_exact` clean; decoder fuzz campaign is ASan-instrumented (found the FIR-tail over-read); CI runs the suites under ASan per PR. TSan not applicable (no threads); MSan not run | |
+| H-25 | `cargo careful test` green | Incomplete | `cargo careful` not run in this pass | |
 
 ### Phase 6 — Fuzzing and properties
 
 | ID | Gate | Status | Evidence | Target |
 |---|---|---|---|---|
 | H-26 | ★ Fuzz target per public parser, decoder, or message handler | Completed | the crate parses nothing; its untrusted surface is the 27 safe dispatchers, all driven by `fuzz/fuzz_targets/accel_kernels.rs` (arbitrary geometry, panics allowed, memory errors not) — the harness is shared with `tests/dispatch_soundness.rs`, with 24 per-dispatcher seeds. The decoder targets reach every kernel through real streams | |
-| H-27 | ★ Continuous fuzzing with no open crashes | Incomplete | the ASan soundness sweep (60,000 calls, 0 findings after the fix) stands in on Windows, where an ASan + libFuzzer build cannot unwind the panics this target allows; the coverage-guided `accel_kernels` target runs daily on Linux in `hardening.yml`. The kernels' one stream-reachable bug (FIR-tail over-read) was found by the decoder targets and is fixed with regression tests. **Waiver PROPOSED** (decoder plan, H-27) | waiver proposed to 2027-01-04 |
+| H-27 | ★ Continuous fuzzing with no open crashes | Incomplete | the ASan soundness sweep (400,000 per CI run on Linux (it found the angular low-end read; clean since the fix) + 60,000 locally on Windows calls, 0 findings after the fix) stands in on Windows, where an ASan + libFuzzer build cannot unwind the panics this target allows; the coverage-guided `accel_kernels` target runs daily on Linux in `hardening.yml`. The kernels' one stream-reachable bug (FIR-tail over-read) was found by the decoder targets and is fixed with regression tests. **Waiver PROPOSED** (decoder plan, H-27) | waiver proposed to 2027-01-04 |
 | H-28 | Property tests cover the documented invariants | Completed | every kernel's documented invariant "bit-identical to the scalar twin" has a `*_matches_scalar` property test (32 lib tests); soundness for any arguments: `tests/dispatch_soundness.rs`; footprint exactness: `tests/footprint_exact.rs` | |
 | H-29 | Mutation and/or differential testing on critical modules | Completed | differential in every `cargo test`: each SIMD kernel against its scalar twin, `assert_eq!` (bit-exact, x86-64 SSE2/SSE4.1/AVX2 rungs via `RH265_ISA`, aarch64 NEON in CI); end-to-end 147/147 conformance with the kernels on | |
 
@@ -131,7 +131,7 @@ Evidence; excluded from the totals).
 
 | ID | Gate | Status | Evidence | Target |
 |---|---|---|---|---|
-| H-37 | CI runs the hardening gate on every PR | Incomplete | `hardening.yml` added; pending its first green run | |
+| H-37 | CI runs the hardening gate on every PR | Completed | `.github/workflows/hardening.yml` on every PR and push to main: fmt, clippy pedantic `-D warnings` (all / no default features), pattern rules, README-table `--check`, audit + deny + vet + CycloneDX SBOM, ELF/PE hardening read-back, ASan test suites (incl. the 400k-case soundness sweep), fuzz seed replay; daily 10-minute fuzz session per target + advisory scan, weekly Miri. Actions pinned by commit SHA in every workflow, read-only tokens (`ci.yml` now too). First green run: [47478518367](https://github.com/Remade-With-Rust/rusty_h265/actions/runs/47478518367) | |
 | H-38 | Releases signed, attested, and changelogged for security | Incomplete | `CHANGELOG.md` 1.0.0 lists both security fixes first; tags unsigned, no attestation | |
 | H-39 | ★ `SECURITY.md` with a coordinated disclosure process | Completed | repo-root `SECURITY.md` names this crate in scope ("any out-of-bounds access reachable from a safe `pub fn`, with any arguments"); linked from the README | |
 | H-40 | Advisory monitoring and scheduled re-audit | Completed | owner: Tim Almond; quarterly re-audit (next 2027-03-04); daily `cargo audit` in `hardening.yml` | |
@@ -208,4 +208,4 @@ Append one line per pass; never rewrite history. The trend is the point.
 
 | Date | Depth | Auditor | Completed / Scheduled / Incomplete | ★ met | Note |
 |---|---|---|---|---|---|
-| 2026-12-04 | deep | Claude | see README block | PENDING | first pass, for 1.0.0: found + fixed the wrapping footprint proofs (heap corruption from safe code) and the FIR-tail over-read; SAFETY comments on all 655 blocks; UNSAFE.md; soundness sweep + fuzz target |
+| 2026-12-04 | deep | Claude | see README block | 11 of 15; H-05, H-12, H-27 under PROPOSED waivers; H-41 awaiting acceptance | first pass, for 1.0.0: found + fixed the wrapping footprint proofs (heap corruption from safe code), the angular low-end footprint (read before `refb`) and the FIR-tail over-read; SAFETY comments on all 655 blocks; UNSAFE.md; soundness sweep + fuzz target |
