@@ -66,7 +66,7 @@ jobs:
       # Runs only when a release was actually cut.
       - name: Install cargo-cyclonedx
         if: steps.release-plz.outputs.releases_created == 'true'
-        uses: taiki-e/install-action@e407f7bafb71fd004bc5c2da3032e5470cbb6ef0 # v2.87.24
+        uses: taiki-e/install-action@43dc658ea8a4fa76c68a84c0acd17c34169b6e2a # v2.90.12
         with:
           tool: cargo-cyclonedx@0.5.9
       - name: Attach SBOMs to the new releases
