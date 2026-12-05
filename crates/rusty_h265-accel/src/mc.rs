@@ -195,6 +195,11 @@ mod x86 {
         pub other: *const i16,
         pub other_stride: usize,
         pub shift: i32,
+        /// `1 << (shift - 1)`, the rounding offset, computed once by the
+        /// dispatcher (where `shift` is proven in `2..=7`) instead of per
+        /// emitted vector -- with overflow checks on, the per-vector form was a
+        /// subtract and a shift-amount check in every 16-sample step.
+        pub rnd: i32,
         pub max: i32,
     }
 
@@ -205,6 +210,7 @@ mod x86 {
             other: std::ptr::null(),
             other_stride: 0,
             shift: 1,
+            rnd: 1,
             max: 0,
         };
     }
@@ -224,17 +230,17 @@ mod x86 {
                 _mm256_storeu_si256(dst as *mut __m256i, p);
                 return;
             }
-            let off = _mm256_set1_epi16(1i16 << (o.shift - 1));
+            let off = _mm256_set1_epi16(o.rnd as i16);
             let maxv = _mm256_set1_epi16(o.max as i16);
             let sh = _mm_cvtsi32_si128(o.shift);
             let v = if M == 2 {
-                _mm256_adds_epi16(p, _mm256_loadu_si256(o.other.add(y * o.other_stride + x) as *const __m256i))
+                _mm256_adds_epi16(p, _mm256_loadu_si256(o.other.add(crate::at(y, o.other_stride, x)) as *const __m256i))
             } else {
                 p
             };
             let v = _mm256_sra_epi16(_mm256_adds_epi16(v, off), sh);
             let v = _mm256_min_epi16(_mm256_max_epi16(v, _mm256_setzero_si256()), maxv);
-            _mm256_storeu_si256(o.pic.add(y * o.stride + x) as *mut __m256i, v);
+            _mm256_storeu_si256(o.pic.add(crate::at(y, o.stride, x)) as *mut __m256i, v);
         }
     }
 
@@ -253,17 +259,17 @@ mod x86 {
                 _mm_storeu_si128(dst as *mut __m128i, p);
                 return;
             }
-            let off = _mm_set1_epi16(1i16 << (o.shift - 1));
+            let off = _mm_set1_epi16(o.rnd as i16);
             let maxv = _mm_set1_epi16(o.max as i16);
             let sh = _mm_cvtsi32_si128(o.shift);
             let v = if M == 2 {
-                _mm_adds_epi16(p, _mm_loadu_si128(o.other.add(y * o.other_stride + x) as *const __m128i))
+                _mm_adds_epi16(p, _mm_loadu_si128(o.other.add(crate::at(y, o.other_stride, x)) as *const __m128i))
             } else {
                 p
             };
             let v = _mm_sra_epi16(_mm_adds_epi16(v, off), sh);
             let v = _mm_min_epi16(_mm_max_epi16(v, _mm_setzero_si128()), maxv);
-            _mm_storeu_si128(o.pic.add(y * o.stride + x) as *mut __m128i, v);
+            _mm_storeu_si128(o.pic.add(crate::at(y, o.stride, x)) as *mut __m128i, v);
         }
     }
 
@@ -282,17 +288,17 @@ mod x86 {
                 _mm_storel_epi64(dst as *mut __m128i, p);
                 return;
             }
-            let off = _mm_set1_epi16(1i16 << (o.shift - 1));
+            let off = _mm_set1_epi16(o.rnd as i16);
             let maxv = _mm_set1_epi16(o.max as i16);
             let sh = _mm_cvtsi32_si128(o.shift);
             let v = if M == 2 {
-                _mm_adds_epi16(p, _mm_loadl_epi64(o.other.add(y * o.other_stride + x) as *const __m128i))
+                _mm_adds_epi16(p, _mm_loadl_epi64(o.other.add(crate::at(y, o.other_stride, x)) as *const __m128i))
             } else {
                 p
             };
             let v = _mm_sra_epi16(_mm_adds_epi16(v, off), sh);
             let v = _mm_min_epi16(_mm_max_epi16(v, _mm_setzero_si128()), maxv);
-            _mm_storel_epi64(o.pic.add(y * o.stride + x) as *mut __m128i, v);
+            _mm_storel_epi64(o.pic.add(crate::at(y, o.stride, x)) as *mut __m128i, v);
         }
     }
 
@@ -312,8 +318,8 @@ mod x86 {
                 *dst = v;
                 return;
             }
-            let s = v as i32 + if M == 2 { *o.other.add(y * o.other_stride + x) as i32 } else { 0 };
-            *o.pic.add(y * o.stride + x) = ((s + (1 << (o.shift - 1))) >> o.shift).clamp(0, o.max) as u16;
+            let s = v as i32 + if M == 2 { *o.other.add(crate::at(y, o.other_stride, x)) as i32 } else { 0 };
+            *o.pic.add(crate::at(y, o.stride, x)) = ((s + o.rnd) >> o.shift).clamp(0, o.max) as u16;
         }
     }
 
@@ -468,19 +474,22 @@ mod x86 {
                 _mm_storeu_si128(db.add(8 * y) as *mut __m128i, _mm256_extracti128_si256::<1>(p));
                 return;
             }
-            let off = _mm256_set1_epi16(1i16 << (oa.shift - 1));
+            let off = _mm256_set1_epi16(oa.rnd as i16);
             let maxv = _mm256_set1_epi16(oa.max as i16);
             let sh = _mm_cvtsi32_si128(oa.shift);
             let v = if M == 2 {
-                let other = _mm256_loadu2_m128i(ob.other.add(y * ob.other_stride) as *const __m128i, oa.other.add(y * oa.other_stride) as *const __m128i);
+                let other = _mm256_loadu2_m128i(
+                    ob.other.add(crate::at(y, ob.other_stride, 0)) as *const __m128i,
+                    oa.other.add(crate::at(y, oa.other_stride, 0)) as *const __m128i,
+                );
                 _mm256_adds_epi16(p, other)
             } else {
                 p
             };
             let v = _mm256_sra_epi16(_mm256_adds_epi16(v, off), sh);
             let v = _mm256_min_epi16(_mm256_max_epi16(v, _mm256_setzero_si256()), maxv);
-            _mm_storeu_si128(oa.pic.add(y * oa.stride) as *mut __m128i, _mm256_castsi256_si128(v));
-            _mm_storeu_si128(ob.pic.add(y * ob.stride) as *mut __m128i, _mm256_extracti128_si256::<1>(v));
+            _mm_storeu_si128(oa.pic.add(crate::at(y, oa.stride, 0)) as *mut __m128i, _mm256_castsi256_si128(v));
+            _mm_storeu_si128(ob.pic.add(crate::at(y, ob.stride, 0)) as *mut __m128i, _mm256_extracti128_si256::<1>(v));
         }
     }
 
@@ -528,9 +537,9 @@ mod x86 {
         let sh = _mm_cvtsi32_si128(shift as i32);
         for y in 0..h {
             // SAFETY: inside `fir_h_sse2_impl`'s `# Safety` contract: pointer accesses stay in the footprint the dispatcher proved, and the CPU feature is guaranteed.
-            let row = unsafe { src.add(y * stride) };
+            let row = unsafe { src.add(crate::at(y, stride, 0)) };
             // SAFETY: inside `fir_h_sse2_impl`'s `# Safety` contract: pointer accesses stay in the footprint the dispatcher proved, and the CPU feature is guaranteed.
-            let out = unsafe { dst.add(y * dst_stride) };
+            let out = unsafe { dst.add(crate::at(y, dst_stride, 0)) };
             let nvec = w / 8;
             for i in 0..nvec {
                 let x = i * 8;
@@ -614,9 +623,9 @@ mod x86 {
         let nvec = w / 16;
         for y in 0..h {
             // SAFETY: inside `fir_h_avx2_impl`'s `# Safety` contract: pointer accesses stay in the footprint the dispatcher proved, and the CPU feature is guaranteed.
-            let row = unsafe { src.add(y * stride) };
+            let row = unsafe { src.add(crate::at(y, stride, 0)) };
             // SAFETY: inside `fir_h_avx2_impl`'s `# Safety` contract: pointer accesses stay in the footprint the dispatcher proved, and the CPU feature is guaranteed.
-            let out = unsafe { dst.add(y * dst_stride) };
+            let out = unsafe { dst.add(crate::at(y, dst_stride, 0)) };
             // Two vectors per trip: the tap loop does the same work either
             // way, but the loop's own three instructions are then paid once
             // per 32 samples instead of once per 16.
@@ -710,9 +719,9 @@ mod x86 {
         // reason `planar_sse2` pairs.
         for y in 0..h {
             // SAFETY: inside `fir_h_sse2_tail`'s `# Safety` contract: pointer accesses stay in the footprint the dispatcher proved, and the CPU feature is guaranteed.
-            let row = unsafe { src.add(y * stride) };
+            let row = unsafe { src.add(crate::at(y, stride, 0)) };
             // SAFETY: inside `fir_h_sse2_tail`'s `# Safety` contract: pointer accesses stay in the footprint the dispatcher proved, and the CPU feature is guaranteed.
-            let out = unsafe { dst.add(y * dst_stride) };
+            let out = unsafe { dst.add(crate::at(y, dst_stride, 0)) };
             // Only lanes 0 and 1 of each `pmaddwd` survive the `unpacklo` below,
             // and they need samples `x + 2k ..= x + 2k + 3`: a 64-bit load. It
             // was a 128-bit load, which read four samples past the footprint
@@ -797,15 +806,15 @@ mod x86 {
         let mut y = 0usize;
         while y + 2 <= h {
             // SAFETY: inside `fir_v_sse2_impl`'s `# Safety` contract: pointer accesses stay in the footprint the dispatcher proved, and the CPU feature is guaranteed.
-            let out0 = unsafe { dst.add(y * dst_stride) };
+            let out0 = unsafe { dst.add(crate::at(y, dst_stride, 0)) };
             // SAFETY: inside `fir_v_sse2_impl`'s `# Safety` contract: pointer accesses stay in the footprint the dispatcher proved, and the CPU feature is guaranteed.
-            let out1 = unsafe { dst.add((y + 1) * dst_stride) };
+            let out1 = unsafe { dst.add(crate::at(y + 1, dst_stride, 0)) };
             for i in 0..nvec {
                 let x = i * 8;
                 let mut r = [_mm_setzero_si128(); 9];
                 for (k, slot) in r.iter_mut().enumerate().take(N + 1) {
                     // SAFETY: inside `fir_v_sse2_impl`'s `# Safety` contract: pointer accesses stay in the footprint the dispatcher proved, and the CPU feature is guaranteed.
-                    *slot = unsafe { _mm_loadu_si128(src.add((y + k) * stride + x) as *const __m128i) };
+                    *slot = unsafe { _mm_loadu_si128(src.add(crate::at(y + k, stride, x)) as *const __m128i) };
                 }
                 let mut lo0 = _mm_setzero_si128();
                 let mut hi0 = _mm_setzero_si128();
@@ -836,7 +845,7 @@ mod x86 {
                 let mut r = [_mm_setzero_si128(); 9];
                 for (k, slot) in r.iter_mut().enumerate().take(N + 1) {
                     // SAFETY: inside `fir_v_sse2_impl`'s `# Safety` contract: pointer accesses stay in the footprint the dispatcher proved, and the CPU feature is guaranteed.
-                    *slot = unsafe { _mm_loadl_epi64(src.add((y + k) * stride + x4) as *const __m128i) };
+                    *slot = unsafe { _mm_loadl_epi64(src.add(crate::at(y + k, stride, x4)) as *const __m128i) };
                 }
                 let mut lo0 = _mm_setzero_si128();
                 let mut lo1 = _mm_setzero_si128();
@@ -859,7 +868,7 @@ mod x86 {
                     let mut acc = 0i32;
                     for i in 0..N {
                         // SAFETY: inside `fir_v_sse2_impl`'s `# Safety` contract: pointer accesses stay in the footprint the dispatcher proved, and the CPU feature is guaranteed.
-                        acc += t[i] as i32 * unsafe { *src.add((yy + i) * stride + x) } as i32;
+                        acc += t[i] as i32 * unsafe { *src.add(crate::at(yy + i, stride, x)) } as i32;
                     }
                     // SAFETY: inside `fir_v_sse2_impl`'s `# Safety` contract: pointer accesses stay in the footprint the dispatcher proved, and the CPU feature is guaranteed.
                     unsafe { *o.add(x) = (acc >> shift) as i16 };
@@ -870,16 +879,16 @@ mod x86 {
         }
         while y < h {
             // SAFETY: inside `fir_v_sse2_impl`'s `# Safety` contract: pointer accesses stay in the footprint the dispatcher proved, and the CPU feature is guaranteed.
-            let out = unsafe { dst.add(y * dst_stride) };
+            let out = unsafe { dst.add(crate::at(y, dst_stride, 0)) };
             for i in 0..nvec {
                 let x = i * 8;
                 let mut lo_acc = _mm_setzero_si128();
                 let mut hi_acc = _mm_setzero_si128();
                 for k in 0..np {
                     // SAFETY: inside `fir_v_sse2_impl`'s `# Safety` contract: pointer accesses stay in the footprint the dispatcher proved, and the CPU feature is guaranteed.
-                    let r0 = unsafe { _mm_loadu_si128(src.add((y + 2 * k) * stride + x) as *const __m128i) };
+                    let r0 = unsafe { _mm_loadu_si128(src.add(crate::at(y + 2 * k, stride, x)) as *const __m128i) };
                     // SAFETY: inside `fir_v_sse2_impl`'s `# Safety` contract: pointer accesses stay in the footprint the dispatcher proved, and the CPU feature is guaranteed.
-                    let r1 = unsafe { _mm_loadu_si128(src.add((y + 2 * k + 1) * stride + x) as *const __m128i) };
+                    let r1 = unsafe { _mm_loadu_si128(src.add(crate::at(y + 2 * k + 1, stride, x)) as *const __m128i) };
                     lo_acc = _mm_add_epi32(lo_acc, _mm_madd_epi16(_mm_unpacklo_epi16(r0, r1), taps[k]));
                     hi_acc = _mm_add_epi32(hi_acc, _mm_madd_epi16(_mm_unpackhi_epi16(r0, r1), taps[k]));
                 }
@@ -893,7 +902,7 @@ mod x86 {
                 let mut acc = 0i32;
                 for i in 0..N {
                     // SAFETY: inside `fir_v_sse2_impl`'s `# Safety` contract: pointer accesses stay in the footprint the dispatcher proved, and the CPU feature is guaranteed.
-                    acc += t[i] as i32 * unsafe { *src.add((y + i) * stride + x) } as i32;
+                    acc += t[i] as i32 * unsafe { *src.add(crate::at(y + i, stride, x)) } as i32;
                 }
                 // SAFETY: inside `fir_v_sse2_impl`'s `# Safety` contract: pointer accesses stay in the footprint the dispatcher proved, and the CPU feature is guaranteed.
                 unsafe { *out.add(x) = (acc >> shift) as i16 };
@@ -959,15 +968,15 @@ mod x86 {
         let mut y = 0usize;
         while y + 2 <= h {
             // SAFETY: inside `fir_v_avx2_impl`'s `# Safety` contract: pointer accesses stay in the footprint the dispatcher proved, and the CPU feature is guaranteed.
-            let out0 = unsafe { dst.add(y * dst_stride) };
+            let out0 = unsafe { dst.add(crate::at(y, dst_stride, 0)) };
             // SAFETY: inside `fir_v_avx2_impl`'s `# Safety` contract: pointer accesses stay in the footprint the dispatcher proved, and the CPU feature is guaranteed.
-            let out1 = unsafe { dst.add((y + 1) * dst_stride) };
+            let out1 = unsafe { dst.add(crate::at(y + 1, dst_stride, 0)) };
             for i in 0..nvec {
                 let x = i * 16;
                 let mut r = [_mm256_setzero_si256(); 9];
                 for (k, slot) in r.iter_mut().enumerate().take(N + 1) {
                     // SAFETY: inside `fir_v_avx2_impl`'s `# Safety` contract: pointer accesses stay in the footprint the dispatcher proved, and the CPU feature is guaranteed.
-                    *slot = unsafe { _mm256_loadu_si256(src.add((y + k) * stride + x) as *const __m256i) };
+                    *slot = unsafe { _mm256_loadu_si256(src.add(crate::at(y + k, stride, x)) as *const __m256i) };
                 }
                 let mut lo0 = _mm256_setzero_si256();
                 let mut hi0 = _mm256_setzero_si256();
@@ -1004,7 +1013,7 @@ mod x86 {
                     let mut r = [_mm_setzero_si128(); 9];
                     for (k, slot) in r.iter_mut().enumerate().take(N + 1) {
                         // SAFETY: inside `fir_v_avx2_impl`'s `# Safety` contract: pointer accesses stay in the footprint the dispatcher proved, and the CPU feature is guaranteed.
-                        *slot = unsafe { _mm_loadu_si128(src.add((y + k) * stride + x8) as *const __m128i) };
+                        *slot = unsafe { _mm_loadu_si128(src.add(crate::at(y + k, stride, x8)) as *const __m128i) };
                     }
                     let mut lo0 = _mm_setzero_si128();
                     let mut hi0 = _mm_setzero_si128();
@@ -1033,7 +1042,7 @@ mod x86 {
                 let mut r = [_mm_setzero_si128(); 9];
                 for (k, slot) in r.iter_mut().enumerate().take(N + 1) {
                     // SAFETY: inside `fir_v_avx2_impl`'s `# Safety` contract: pointer accesses stay in the footprint the dispatcher proved, and the CPU feature is guaranteed.
-                    *slot = unsafe { _mm_loadl_epi64(src.add((y + k) * stride + x4) as *const __m128i) };
+                    *slot = unsafe { _mm_loadl_epi64(src.add(crate::at(y + k, stride, x4)) as *const __m128i) };
                 }
                 let mut lo0 = _mm_setzero_si128();
                 let mut lo1 = _mm_setzero_si128();
@@ -1056,7 +1065,7 @@ mod x86 {
                     let mut acc = 0i32;
                     for i in 0..N {
                         // SAFETY: inside `fir_v_avx2_impl`'s `# Safety` contract: pointer accesses stay in the footprint the dispatcher proved, and the CPU feature is guaranteed.
-                        acc += t[i] as i32 * unsafe { *src.add((yy + i) * stride + x) } as i32;
+                        acc += t[i] as i32 * unsafe { *src.add(crate::at(yy + i, stride, x)) } as i32;
                     }
                     // SAFETY: inside `fir_v_avx2_impl`'s `# Safety` contract: pointer accesses stay in the footprint the dispatcher proved, and the CPU feature is guaranteed.
                     unsafe { emit1::<M>((acc >> shift) as i16, orow.add(x), o, x, yy) };
@@ -1068,16 +1077,16 @@ mod x86 {
         // Odd height: the last row on its own.
         while y < h {
             // SAFETY: inside `fir_v_avx2_impl`'s `# Safety` contract: pointer accesses stay in the footprint the dispatcher proved, and the CPU feature is guaranteed.
-            let out = unsafe { dst.add(y * dst_stride) };
+            let out = unsafe { dst.add(crate::at(y, dst_stride, 0)) };
             for i in 0..nvec {
                 let x = i * 16;
                 let mut lo_acc = _mm256_setzero_si256();
                 let mut hi_acc = _mm256_setzero_si256();
                 for k in 0..np {
                     // SAFETY: inside `fir_v_avx2_impl`'s `# Safety` contract: pointer accesses stay in the footprint the dispatcher proved, and the CPU feature is guaranteed.
-                    let r0 = unsafe { _mm256_loadu_si256(src.add((y + 2 * k) * stride + x) as *const __m256i) };
+                    let r0 = unsafe { _mm256_loadu_si256(src.add(crate::at(y + 2 * k, stride, x)) as *const __m256i) };
                     // SAFETY: inside `fir_v_avx2_impl`'s `# Safety` contract: pointer accesses stay in the footprint the dispatcher proved, and the CPU feature is guaranteed.
-                    let r1 = unsafe { _mm256_loadu_si256(src.add((y + 2 * k + 1) * stride + x) as *const __m256i) };
+                    let r1 = unsafe { _mm256_loadu_si256(src.add(crate::at(y + 2 * k + 1, stride, x)) as *const __m256i) };
                     lo_acc = _mm256_add_epi32(lo_acc, _mm256_madd_epi16(_mm256_unpacklo_epi16(r0, r1), taps[k]));
                     hi_acc = _mm256_add_epi32(hi_acc, _mm256_madd_epi16(_mm256_unpackhi_epi16(r0, r1), taps[k]));
                 }
@@ -1096,9 +1105,9 @@ mod x86 {
                 let mut hi = _mm_setzero_si128();
                 for k in 0..np {
                     // SAFETY: inside `fir_v_avx2_impl`'s `# Safety` contract: pointer accesses stay in the footprint the dispatcher proved, and the CPU feature is guaranteed.
-                    let r0 = unsafe { _mm_loadu_si128(src.add((y + 2 * k) * stride + x) as *const __m128i) };
+                    let r0 = unsafe { _mm_loadu_si128(src.add(crate::at(y + 2 * k, stride, x)) as *const __m128i) };
                     // SAFETY: inside `fir_v_avx2_impl`'s `# Safety` contract: pointer accesses stay in the footprint the dispatcher proved, and the CPU feature is guaranteed.
-                    let r1 = unsafe { _mm_loadu_si128(src.add((y + 2 * k + 1) * stride + x) as *const __m128i) };
+                    let r1 = unsafe { _mm_loadu_si128(src.add(crate::at(y + 2 * k + 1, stride, x)) as *const __m128i) };
                     let tp = _mm_set1_epi32(pair(t, k));
                     lo = _mm_add_epi32(lo, _mm_madd_epi16(_mm_unpacklo_epi16(r0, r1), tp));
                     hi = _mm_add_epi32(hi, _mm_madd_epi16(_mm_unpackhi_epi16(r0, r1), tp));
@@ -1112,9 +1121,9 @@ mod x86 {
                 let mut lo = _mm_setzero_si128();
                 for k in 0..np {
                     // SAFETY: inside `fir_v_avx2_impl`'s `# Safety` contract: pointer accesses stay in the footprint the dispatcher proved, and the CPU feature is guaranteed.
-                    let r0 = unsafe { _mm_loadl_epi64(src.add((y + 2 * k) * stride + x) as *const __m128i) };
+                    let r0 = unsafe { _mm_loadl_epi64(src.add(crate::at(y + 2 * k, stride, x)) as *const __m128i) };
                     // SAFETY: inside `fir_v_avx2_impl`'s `# Safety` contract: pointer accesses stay in the footprint the dispatcher proved, and the CPU feature is guaranteed.
-                    let r1 = unsafe { _mm_loadl_epi64(src.add((y + 2 * k + 1) * stride + x) as *const __m128i) };
+                    let r1 = unsafe { _mm_loadl_epi64(src.add(crate::at(y + 2 * k + 1, stride, x)) as *const __m128i) };
                     lo = _mm_add_epi32(lo, _mm_madd_epi16(_mm_unpacklo_epi16(r0, r1), _mm_set1_epi32(pair(t, k))));
                 }
                 let lo = if NOSHIFT { lo } else { _mm_sra_epi32(lo, sh) };
@@ -1126,7 +1135,7 @@ mod x86 {
                 let mut acc = 0i32;
                 for i in 0..N {
                     // SAFETY: inside `fir_v_avx2_impl`'s `# Safety` contract: pointer accesses stay in the footprint the dispatcher proved, and the CPU feature is guaranteed.
-                    acc += t[i] as i32 * unsafe { *src.add((y + i) * stride + x) } as i32;
+                    acc += t[i] as i32 * unsafe { *src.add(crate::at(y + i, stride, x)) } as i32;
                 }
                 // SAFETY: inside `fir_v_avx2_impl`'s `# Safety` contract: pointer accesses stay in the footprint the dispatcher proved, and the CPU feature is guaranteed.
                 unsafe { emit1::<M>((acc >> shift) as i16, out.add(x), o, x, y) };
@@ -1202,15 +1211,15 @@ mod x86 {
         let mut y = 0usize;
         while y + 2 <= h {
             // SAFETY: inside `fir_v_avx2_sym`'s `# Safety` contract: pointer accesses stay in the footprint the dispatcher proved, and the CPU feature is guaranteed.
-            let out0 = unsafe { dst.add(y * dst_stride) };
+            let out0 = unsafe { dst.add(crate::at(y, dst_stride, 0)) };
             // SAFETY: inside `fir_v_avx2_sym`'s `# Safety` contract: pointer accesses stay in the footprint the dispatcher proved, and the CPU feature is guaranteed.
-            let out1 = unsafe { dst.add((y + 1) * dst_stride) };
+            let out1 = unsafe { dst.add(crate::at(y + 1, dst_stride, 0)) };
             for i in 0..nvec {
                 let x = i * 16;
                 let mut r = [_mm256_setzero_si256(); 9];
                 for (k, slot) in r.iter_mut().enumerate().take(N + 1) {
                     // SAFETY: inside `fir_v_avx2_sym`'s `# Safety` contract: pointer accesses stay in the footprint the dispatcher proved, and the CPU feature is guaranteed.
-                    *slot = unsafe { _mm256_loadu_si256(src.add((y + k) * stride + x) as *const __m256i) };
+                    *slot = unsafe { _mm256_loadu_si256(src.add(crate::at(y + k, stride, x)) as *const __m256i) };
                 }
                 // Row y folds r[k] with r[N-1-k]; row y+1 is the same window
                 // slid by one, so it folds r[k+1] with r[N-k].
@@ -1245,7 +1254,7 @@ mod x86 {
                     let mut acc = 0i32;
                     for i in 0..N {
                         // SAFETY: inside `fir_v_avx2_sym`'s `# Safety` contract: pointer accesses stay in the footprint the dispatcher proved, and the CPU feature is guaranteed.
-                        acc += t[i] as i32 * unsafe { *src.add((yy + i) * stride + x) } as i32;
+                        acc += t[i] as i32 * unsafe { *src.add(crate::at(yy + i, stride, x)) } as i32;
                     }
                     // SAFETY: inside `fir_v_avx2_sym`'s `# Safety` contract: pointer accesses stay in the footprint the dispatcher proved, and the CPU feature is guaranteed.
                     unsafe { emit1::<M>((acc >> shift) as i16, orow.add(x), o, x, yy) };
@@ -1256,15 +1265,15 @@ mod x86 {
         }
         while y < h {
             // SAFETY: inside `fir_v_avx2_sym`'s `# Safety` contract: pointer accesses stay in the footprint the dispatcher proved, and the CPU feature is guaranteed.
-            let out = unsafe { dst.add(y * dst_stride) };
+            let out = unsafe { dst.add(crate::at(y, dst_stride, 0)) };
             for i in 0..nvec {
                 let x = i * 16;
                 let mut s = [_mm256_setzero_si256(); 4];
                 for (k, slot) in s.iter_mut().enumerate().take(nh) {
                     // SAFETY: inside `fir_v_avx2_sym`'s `# Safety` contract: pointer accesses stay in the footprint the dispatcher proved, and the CPU feature is guaranteed.
-                    let a = unsafe { _mm256_loadu_si256(src.add((y + k) * stride + x) as *const __m256i) };
+                    let a = unsafe { _mm256_loadu_si256(src.add(crate::at(y + k, stride, x)) as *const __m256i) };
                     // SAFETY: inside `fir_v_avx2_sym`'s `# Safety` contract: pointer accesses stay in the footprint the dispatcher proved, and the CPU feature is guaranteed.
-                    let b = unsafe { _mm256_loadu_si256(src.add((y + N - 1 - k) * stride + x) as *const __m256i) };
+                    let b = unsafe { _mm256_loadu_si256(src.add(crate::at(y + N - 1 - k, stride, x)) as *const __m256i) };
                     *slot = _mm256_add_epi16(a, b);
                 }
                 let (mut lo, mut hi) = (_mm256_setzero_si256(), _mm256_setzero_si256());
@@ -1281,7 +1290,7 @@ mod x86 {
                 let mut acc = 0i32;
                 for i in 0..N {
                     // SAFETY: inside `fir_v_avx2_sym`'s `# Safety` contract: pointer accesses stay in the footprint the dispatcher proved, and the CPU feature is guaranteed.
-                    acc += t[i] as i32 * unsafe { *src.add((y + i) * stride + x) } as i32;
+                    acc += t[i] as i32 * unsafe { *src.add(crate::at(y + i, stride, x)) } as i32;
                 }
                 // SAFETY: inside `fir_v_avx2_sym`'s `# Safety` contract: pointer accesses stay in the footprint the dispatcher proved, and the CPU feature is guaranteed.
                 unsafe { emit1::<M>((acc >> shift) as i16, out.add(x), o, x, y) };
@@ -1324,9 +1333,9 @@ mod x86 {
         let nvec = w / 8;
         for y in 0..h {
             // SAFETY: inside `copy_shift_sse2`'s `# Safety` contract: pointer accesses stay in the footprint the dispatcher proved, and the CPU feature is guaranteed.
-            let row = unsafe { src.add(y * stride) };
+            let row = unsafe { src.add(crate::at(y, stride, 0)) };
             // SAFETY: inside `copy_shift_sse2`'s `# Safety` contract: pointer accesses stay in the footprint the dispatcher proved, and the CPU feature is guaranteed.
-            let out = unsafe { dst.add(y * dst_stride) };
+            let out = unsafe { dst.add(crate::at(y, dst_stride, 0)) };
             // Two vectors per trip: same arithmetic, but the loop's own
             // three instructions are paid once per two vectors.
             for i in 0..nvec / 2 {
@@ -1371,9 +1380,9 @@ mod x86 {
         let nvec = w / 16;
         for y in 0..h {
             // SAFETY: inside `copy_shift_avx2`'s `# Safety` contract: pointer accesses stay in the footprint the dispatcher proved, and the CPU feature is guaranteed.
-            let row = unsafe { src.add(y * stride) };
+            let row = unsafe { src.add(crate::at(y, stride, 0)) };
             // SAFETY: inside `copy_shift_avx2`'s `# Safety` contract: pointer accesses stay in the footprint the dispatcher proved, and the CPU feature is guaranteed.
-            let out = unsafe { dst.add(y * dst_stride) };
+            let out = unsafe { dst.add(crate::at(y, dst_stride, 0)) };
             // Two vectors per trip: same arithmetic, but the loop's own
             // three instructions are paid once per two vectors.
             for i in 0..nvec / 2 {
@@ -1401,7 +1410,7 @@ mod x86 {
         //
         // This is only sound because `copy_shift_sse2` takes BOTH strides
         // explicitly. Its neighbours in `pixel.rs` -- `put_uni_sse2` and
-        // friends -- derive the source stride from `w` (`src.add(y * w)`), so
+        // friends -- derive the source stride from `w` (`src.add(crate::at(y, w, 0))`), so
         // the same hoist there would silently stride a narrowed source by the
         // REMAINDER width instead of the real one. Left alone for that reason.
         let x = nvec * 16;
@@ -1428,9 +1437,9 @@ mod arm {
     pub unsafe fn fir_h_neon<const N: usize>(src: *const u16, stride: usize, t: &[i16; N], w: usize, h: usize, shift: u32, dst: *mut i16, dst_stride: usize) {
         for y in 0..h {
             // SAFETY: inside `fir_h_neon`'s `# Safety` contract: pointer accesses stay in the footprint the dispatcher proved, and the CPU feature is guaranteed.
-            let row = unsafe { src.add(y * stride) };
+            let row = unsafe { src.add(crate::at(y, stride, 0)) };
             // SAFETY: inside `fir_h_neon`'s `# Safety` contract: pointer accesses stay in the footprint the dispatcher proved, and the CPU feature is guaranteed.
-            let out = unsafe { dst.add(y * dst_stride) };
+            let out = unsafe { dst.add(crate::at(y, dst_stride, 0)) };
             let nvec = w / 8;
             for i in 0..nvec {
                 let x = i * 8;
@@ -1472,7 +1481,7 @@ mod arm {
     pub unsafe fn fir_v_neon<const N: usize>(src: *const i16, stride: usize, t: &[i16; N], w: usize, h: usize, shift: u32, dst: *mut i16, dst_stride: usize) {
         for y in 0..h {
             // SAFETY: inside `fir_v_neon`'s `# Safety` contract: pointer accesses stay in the footprint the dispatcher proved, and the CPU feature is guaranteed.
-            let out = unsafe { dst.add(y * dst_stride) };
+            let out = unsafe { dst.add(crate::at(y, dst_stride, 0)) };
             let nvec = w / 8;
             for i in 0..nvec {
                 let x = i * 8;
@@ -1480,7 +1489,7 @@ mod arm {
                 let mut hi = vdupq_n_s32(0);
                 for i in 0..N {
                     // SAFETY: inside `fir_v_neon`'s `# Safety` contract: pointer accesses stay in the footprint the dispatcher proved, and the CPU feature is guaranteed.
-                    let s = unsafe { vld1q_s16(src.add((y + i) * stride + x)) };
+                    let s = unsafe { vld1q_s16(src.add(crate::at(y + i, stride, x))) };
                     let tv = vdupq_n_s16(t[i]);
                     lo = vmlal_s16(lo, vget_low_s16(s), vget_low_s16(tv));
                     hi = vmlal_high_s16(hi, s, tv);
@@ -1495,7 +1504,7 @@ mod arm {
                 let mut acc = 0i32;
                 for i in 0..N {
                     // SAFETY: inside `fir_v_neon`'s `# Safety` contract: pointer accesses stay in the footprint the dispatcher proved, and the CPU feature is guaranteed.
-                    acc += t[i] as i32 * unsafe { *src.add((y + i) * stride + x) } as i32;
+                    acc += t[i] as i32 * unsafe { *src.add(crate::at(y + i, stride, x)) } as i32;
                 }
                 // SAFETY: inside `fir_v_neon`'s `# Safety` contract: pointer accesses stay in the footprint the dispatcher proved, and the CPU feature is guaranteed.
                 unsafe { *out.add(x) = (acc >> shift) as i16 };
@@ -1512,9 +1521,9 @@ mod arm {
         let nvec = w / 8;
         for y in 0..h {
             // SAFETY: inside `copy_shift_neon`'s `# Safety` contract: pointer accesses stay in the footprint the dispatcher proved, and the CPU feature is guaranteed.
-            let row = unsafe { src.add(y * stride) };
+            let row = unsafe { src.add(crate::at(y, stride, 0)) };
             // SAFETY: inside `copy_shift_neon`'s `# Safety` contract: pointer accesses stay in the footprint the dispatcher proved, and the CPU feature is guaranteed.
-            let out = unsafe { dst.add(y * dst_stride) };
+            let out = unsafe { dst.add(crate::at(y, dst_stride, 0)) };
             for i in 0..nvec {
                 let x = i * 8;
                 // SAFETY: inside `copy_shift_neon`'s `# Safety` contract: pointer accesses stay in the footprint the dispatcher proved, and the CPU feature is guaranteed.
@@ -1582,6 +1591,7 @@ fn resolve_out(p: McPlan, out: &mut Out<'_>, w: usize, h: usize, bit_depth: u8) 
                                 other: std::ptr::null(),
                                 other_stride: 0,
                                 shift: 14 - bit_depth as i32,
+                                rnd: 1 << (14 - 1 - bit_depth as i32),
                                 max,
                             },
                         );
@@ -1597,6 +1607,7 @@ fn resolve_out(p: McPlan, out: &mut Out<'_>, w: usize, h: usize, bit_depth: u8) 
                                 other: other.as_ptr(),
                                 other_stride: w,
                                 shift: 15 - bit_depth as i32,
+                                rnd: 1 << (15 - 1 - bit_depth as i32),
                                 max,
                             },
                         );

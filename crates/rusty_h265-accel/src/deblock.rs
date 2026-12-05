@@ -229,7 +229,7 @@ mod x86 {
     #[allow(clippy::too_many_arguments)]
     pub unsafe fn luma_edge_sse2(data: *mut u16, stride: usize, x: usize, y: usize, dir: usize, beta: i32, tc: i32, no_p: bool, no_q: bool, max: i32) {
         // SAFETY: inside `luma_edge_sse2`'s `# Safety` contract: pointer accesses stay in the footprint the dispatcher proved, and the CPU feature is guaranteed.
-        let base = unsafe { data.add(y * stride + x) };
+        let base = unsafe { data.add(crate::at(y, stride, x)) };
         let z = _mm_setzero_si128();
         let mut t = [z; 8];
 
@@ -238,7 +238,7 @@ mod x86 {
             // so one 8-byte load per tap already is the layout.
             for (i, slot) in t.iter_mut().enumerate() {
                 // SAFETY: inside `luma_edge_sse2`'s `# Safety` contract: pointer accesses stay in the footprint the dispatcher proved, and the CPU feature is guaranteed.
-                let row = unsafe { base.offset((i as isize - 4) * stride as isize) };
+                let row = unsafe { base.sub(crate::at(4, stride, 0)).add(crate::at(i, stride, 0)) };
                 // SAFETY: inside `luma_edge_sse2`'s `# Safety` contract: pointer accesses stay in the footprint the dispatcher proved, and the CPU feature is guaranteed.
                 *slot = _mm_unpacklo_epi16(unsafe { _mm_loadl_epi64(row as *const __m128i) }, z);
             }
@@ -248,7 +248,7 @@ mod x86 {
             let mut r = [z; 4];
             for (k, slot) in r.iter_mut().enumerate() {
                 // SAFETY: inside `luma_edge_sse2`'s `# Safety` contract: pointer accesses stay in the footprint the dispatcher proved, and the CPU feature is guaranteed.
-                let p = unsafe { base.add(k * stride).offset(-4) };
+                let p = unsafe { base.add(crate::at(k, stride, 0)).offset(-4) };
                 // SAFETY: inside `luma_edge_sse2`'s `# Safety` contract: pointer accesses stay in the footprint the dispatcher proved, and the CPU feature is guaranteed.
                 *slot = unsafe { _mm_loadu_si128(p as *const __m128i) };
             }
@@ -289,8 +289,14 @@ mod x86 {
         let (dp0, dp3) = unsafe { lanes03(dp) };
         // SAFETY: register-only SIMD; the CPU feature is guaranteed by `luma_edge_sse2`'s contract.
         let (dq0, dq3) = unsafe { lanes03(dq) };
-        let (dpq0, dpq3) = (dp0 + dq0, dp3 + dq3);
-        if dpq0 + dpq3 >= beta {
+        // Every lane value here is a sum of absolute differences of `u16`
+        // samples (at most 4 * 65535 < 2^18), so these sums and doublings stay
+        // below 2^21: exact in `i32` by the sample TYPE, and written wrapping
+        // only because the compiler cannot see a bound through a lane
+        // extraction (H-05: each was an overflow branch per edge segment).
+        debug_assert!([dp0, dp3, dq0, dq3].iter().all(|v| (0..1 << 18).contains(v)));
+        let (dpq0, dpq3) = (dp0.wrapping_add(dq0), dp3.wrapping_add(dq3));
+        if dpq0.wrapping_add(dpq3) >= beta {
             return;
         }
         // SAFETY: register-only SIMD; the CPU feature is guaranteed by `luma_edge_sse2`'s contract.
@@ -302,10 +308,10 @@ mod x86 {
         // SAFETY: register-only SIMD; the CPU feature is guaranteed by `luma_edge_sse2`'s contract.
         let (step0, step3) = unsafe { lanes03(step) };
         let dsam = |dpq: i32, fl: i32, st: i32| dpq < (beta >> 2) && fl < (beta >> 3) && st < ((5 * tc + 1) >> 1);
-        let strong = dsam(2 * dpq0, flat0, step0) && dsam(2 * dpq3, flat3, step3);
+        let strong = dsam(dpq0.wrapping_mul(2), flat0, step0) && dsam(dpq3.wrapping_mul(2), flat3, step3);
         let side = (beta + (beta >> 1)) >> 3;
-        let dep = dp0 + dp3 < side;
-        let deq = dq0 + dq3 < side;
+        let dep = dp0.wrapping_add(dp3) < side;
+        let deq = dq0.wrapping_add(dq3) < side;
         if census::ALWAYS {
             census::route(strong, &census::RT_DEBLOCK_STRONG, &census::RT_DEBLOCK_WEAK);
         }
@@ -386,7 +392,7 @@ mod x86 {
         if dir == 1 {
             for i in 1..7usize {
                 // SAFETY: inside `luma_edge_sse2`'s `# Safety` contract: pointer accesses stay in the footprint the dispatcher proved, and the CPU feature is guaranteed.
-                let row = unsafe { base.offset((i as isize - 4) * stride as isize) };
+                let row = unsafe { base.sub(crate::at(4, stride, 0)).add(crate::at(i, stride, 0)) };
                 // SAFETY: inside `luma_edge_sse2`'s `# Safety` contract: pointer accesses stay in the footprint the dispatcher proved, and the CPU feature is guaranteed.
                 unsafe { _mm_storel_epi64(row as *mut __m128i, _mm_packs_epi32(o[i], o[i])) };
             }
@@ -405,7 +411,7 @@ mod x86 {
             let hi = [_mm_unpacklo_epi64(a, c), _mm_unpackhi_epi64(a, c), _mm_unpacklo_epi64(b, d), _mm_unpackhi_epi64(b, d)];
             for k in 0..4usize {
                 // SAFETY: inside `luma_edge_sse2`'s `# Safety` contract: pointer accesses stay in the footprint the dispatcher proved, and the CPU feature is guaranteed.
-                let p = unsafe { base.add(k * stride).offset(-4) };
+                let p = unsafe { base.add(crate::at(k, stride, 0)).offset(-4) };
                 // SAFETY: inside `luma_edge_sse2`'s `# Safety` contract: pointer accesses stay in the footprint the dispatcher proved, and the CPU feature is guaranteed.
                 unsafe { _mm_storeu_si128(p as *mut __m128i, _mm_packs_epi32(lo[k], hi[k])) };
             }

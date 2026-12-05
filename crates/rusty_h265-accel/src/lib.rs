@@ -206,6 +206,34 @@ pub(crate) fn fits(len: usize, stride: usize, rows: usize, w: usize) -> bool {
     matches!(span(stride, rows, w), Some(n) if n <= len)
 }
 
+/// The element offset of row `row`, column `col` of a block at `stride`: the
+/// pointer arithmetic INSIDE a kernel, after its safe dispatcher has proved the
+/// block's footprint with [`span`]/[`fits`].
+///
+/// Written `wrapping_*` because overflow is impossible here, not because it is
+/// tolerated (hardening gate H-05: the release profile has overflow checks on).
+/// Every call site passes `row < rows` and `col < w` for the footprint its
+/// dispatcher proved, so the result is below `span(stride, rows, w)` -- a value
+/// that was itself computed with `checked_mul`/`checked_add` and compared
+/// against the slice length. The kernel's `# Safety` contract (every access
+/// stays inside that footprint) is the strictly stronger statement: an offset
+/// that overflowed `usize` would already have broken it. The `debug_assert!`
+/// checks the no-overflow half on every call in debug and fuzz builds.
+///
+/// Measured reason it exists: the per-load `(y + k) * stride + x` of the MC
+/// filters is a multiply LLVM strength-reduces into a pointer increment when it
+/// is unchecked, and cannot while each product carries an overflow branch --
+/// `fir_v_avx2` alone carried over a thousand of those branches.
+#[cfg(all(feature = "simd", any(target_arch = "x86_64", target_arch = "aarch64")))]
+#[inline(always)]
+pub(crate) fn at(row: usize, stride: usize, col: usize) -> usize {
+    debug_assert!(
+        row.checked_mul(stride).and_then(|v| v.checked_add(col)).is_some(),
+        "kernel offset ({row}, {col}) at stride {stride} overflows"
+    );
+    row.wrapping_mul(stride).wrapping_add(col)
+}
+
 /// One line for a benchmark's method output, and for the reachability census:
 /// which kernels a run will actually execute.
 pub fn describe() -> &'static str {

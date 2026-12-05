@@ -143,16 +143,20 @@ mod x86 {
         let mut a1 = _mm256_setzero_si256();
         let mut s0 = _mm_setzero_si128();
 
+        // The table row stride, formed once (and overflow-checked once) instead
+        // of per live coefficient; the per-coefficient offsets go through
+        // `crate::at`, whose bound is this function's `# Safety` contract.
+        let trow = tstep * 32;
         let mut k = k0;
         while k < nz {
             // SAFETY: inside `accum_avx2`'s `# Safety` contract: pointer accesses stay in the footprint the dispatcher proved, and the CPU feature is guaranteed.
-            let c = unsafe { *src.add(k * s_in) };
+            let c = unsafe { *src.add(crate::at(k, s_in, 0)) };
             // One test per COEFFICIENT skips a whole table row. Sparse blocks
             // are the common case -- the anatomy measured 2.85% of coefficient
             // area live -- so this branch is well predicted and load-bearing.
             if c != 0 {
                 // SAFETY: inside `accum_avx2`'s `# Safety` contract: pointer accesses stay in the footprint the dispatcher proved, and the CPU feature is guaranteed.
-                let row = unsafe { tab.add(k * tstep * 32) };
+                let row = unsafe { tab.add(crate::at(k, trow, 0)) };
                 if LEN >= 8 {
                     // The coefficient broadcast is written ONCE and reused, as
                     // `accum_butterfly_avx2` already does. Spelled inline at
@@ -210,13 +214,17 @@ mod x86 {
         let mut a0 = _mm256_setzero_si256();
         let mut a1 = _mm256_setzero_si256();
         let mut s0 = _mm_setzero_si128();
+        // The table row stride, formed once (and overflow-checked once) instead
+        // of per live coefficient; the per-coefficient offsets go through
+        // `crate::at`, whose bound is this function's `# Safety` contract.
+        let trow = tstep * 32;
         let mut k = 1;
         while k < nz {
             // SAFETY: inside `accum_butterfly_avx2`'s `# Safety` contract: pointer accesses stay in the footprint the dispatcher proved, and the CPU feature is guaranteed.
-            let c = unsafe { *src.add(k * s_in) };
+            let c = unsafe { *src.add(crate::at(k, s_in, 0)) };
             if c != 0 {
                 // SAFETY: inside `accum_butterfly_avx2`'s `# Safety` contract: pointer accesses stay in the footprint the dispatcher proved, and the CPU feature is guaranteed.
-                let row = unsafe { tab.add(k * tstep * 32) };
+                let row = unsafe { tab.add(crate::at(k, trow, 0)) };
                 let cv = _mm256_set1_epi32(c);
                 if HALF >= 8 {
                     // SAFETY: inside `accum_butterfly_avx2`'s `# Safety` contract: pointer accesses stay in the footprint the dispatcher proved, and the CPU feature is guaranteed.
@@ -413,7 +421,7 @@ mod x86 {
             // The column is strided in `tmp`; N scalar stores.
             for i in 0..N {
                 // SAFETY: inside `idct_block_avx2`'s `# Safety` contract: pointer accesses stay in the footprint the dispatcher proved, and the CPU feature is guaranteed.
-                unsafe { *tmp.add(i * N + x) = *sp.add(i) };
+                unsafe { *tmp.add(crate::at(i, N, x)) = *sp.add(i) };
             }
         }
         // Stage 2: rows, over the `nz_w` live inputs, no clip.
@@ -422,9 +430,9 @@ mod x86 {
         let shb = _mm_cvtsi32_si128(bd_shift as i32);
         for y in 0..N {
             // SAFETY: inside `idct_block_avx2`'s `# Safety` contract: pointer accesses stay in the footprint the dispatcher proved, and the CPU feature is guaranteed.
-            let row = unsafe { tmp.add(y * N) };
+            let row = unsafe { tmp.add(crate::at(y, N, 0)) };
             // SAFETY: inside `idct_block_avx2`'s `# Safety` contract: pointer accesses stay in the footprint the dispatcher proved, and the CPU feature is guaranteed.
-            let out = unsafe { d.add(y * N) };
+            let out = unsafe { d.add(crate::at(y, N, 0)) };
             // SAFETY: register-only SIMD; the CPU feature is guaranteed by `idct_block_avx2`'s contract.
             unsafe {
                 if DST {
@@ -594,13 +602,17 @@ mod x86 {
     #[target_feature(enable = "sse4.1")]
     pub unsafe fn accum_sse41<const LEN: usize>(out: *mut i32, src: *const i32, s_in: usize, tab: *const i16, tstep: usize, k0: usize, kstep: usize, nz: usize) {
         let mut acc = [_mm_setzero_si128(); 4];
+        // The table row stride, formed once (and overflow-checked once) instead
+        // of per live coefficient; the per-coefficient offsets go through
+        // `crate::at`, whose bound is this function's `# Safety` contract.
+        let trow = tstep * 32;
         let mut k = k0;
         while k < nz {
             // SAFETY: inside `accum_sse41`'s `# Safety` contract: pointer accesses stay in the footprint the dispatcher proved, and the CPU feature is guaranteed.
-            let c = unsafe { *src.add(k * s_in) };
+            let c = unsafe { *src.add(crate::at(k, s_in, 0)) };
             if c != 0 {
                 // SAFETY: inside `accum_sse41`'s `# Safety` contract: pointer accesses stay in the footprint the dispatcher proved, and the CPU feature is guaranteed.
-                let row = unsafe { tab.add(k * tstep * 32) };
+                let row = unsafe { tab.add(crate::at(k, trow, 0)) };
                 let cv = _mm_set1_epi32(c);
                 let mut b = 0;
                 while b < LEN / 4 {
@@ -625,13 +637,17 @@ mod x86 {
     #[target_feature(enable = "sse4.1")]
     pub unsafe fn accum_butterfly_sse41<const HALF: usize>(out: *mut i32, src: *const i32, s_in: usize, tab: *const i16, tstep: usize, nz: usize) {
         let mut acc = [_mm_setzero_si128(); 4];
+        // The table row stride, formed once (and overflow-checked once) instead
+        // of per live coefficient; the per-coefficient offsets go through
+        // `crate::at`, whose bound is this function's `# Safety` contract.
+        let trow = tstep * 32;
         let mut k = 1;
         while k < nz {
             // SAFETY: inside `accum_butterfly_sse41`'s `# Safety` contract: pointer accesses stay in the footprint the dispatcher proved, and the CPU feature is guaranteed.
-            let c = unsafe { *src.add(k * s_in) };
+            let c = unsafe { *src.add(crate::at(k, s_in, 0)) };
             if c != 0 {
                 // SAFETY: inside `accum_butterfly_sse41`'s `# Safety` contract: pointer accesses stay in the footprint the dispatcher proved, and the CPU feature is guaranteed.
-                let row = unsafe { tab.add(k * tstep * 32) };
+                let row = unsafe { tab.add(crate::at(k, trow, 0)) };
                 let cv = _mm_set1_epi32(c);
                 let mut b = 0;
                 while b < HALF / 4 {

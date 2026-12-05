@@ -290,14 +290,17 @@ impl CtbDiv {
 
     #[inline]
     pub(crate) fn div(self, n: usize) -> usize {
-        let q = (((n as u64) * self.m) >> Self::S) as usize;
+        // Proved in range above (`n * m < 2^64` for every `n` the picture can
+        // hold), so wrapping is exact; the `debug_assert` checks each use (H-05).
+        let q = ((n as u64).wrapping_mul(self.m) >> Self::S) as usize;
         debug_assert_eq!(q, n / self.d, "CtbDiv::div({n}) with d={}", self.d);
         q
     }
 
     #[inline]
     pub(crate) fn rem(self, n: usize) -> usize {
-        let r = n - self.div(n) * self.d;
+        // `div(n) * d <= n` because `div` is the exact quotient.
+        let r = n.wrapping_sub(self.div(n).wrapping_mul(self.d));
         debug_assert_eq!(r, n % self.d, "CtbDiv::rem({n}) with d={}", self.d);
         r
     }

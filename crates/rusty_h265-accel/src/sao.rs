@@ -119,9 +119,9 @@ mod x86 {
         let val: [__m128i; 4] = [_mm_set1_epi16(bands[0].1), _mm_set1_epi16(bands[1].1), _mm_set1_epi16(bands[2].1), _mm_set1_epi16(bands[3].1)];
         for y in 0..h {
             // SAFETY: inside `band_sse2`'s `# Safety` contract: pointer accesses stay in the footprint the dispatcher proved, and the CPU feature is guaranteed.
-            let s = unsafe { src.add(y * src_stride) };
+            let s = unsafe { src.add(crate::at(y, src_stride, 0)) };
             // SAFETY: inside `band_sse2`'s `# Safety` contract: pointer accesses stay in the footprint the dispatcher proved, and the CPU feature is guaranteed.
-            let d = unsafe { dst.add(y * dst_stride) };
+            let d = unsafe { dst.add(crate::at(y, dst_stride, 0)) };
             let nvec = w / 8;
             // Two vectors per trip: same arithmetic, but the loop's own
             // three instructions are paid once per two vectors.
@@ -205,9 +205,9 @@ mod x86 {
         let tail = w >= 8 && nvec * 8 < w;
         for y in 0..h {
             // SAFETY: inside `band_sse41`'s `# Safety` contract: pointer accesses stay in the footprint the dispatcher proved, and the CPU feature is guaranteed.
-            let s = unsafe { src.add(y * src_stride) };
+            let s = unsafe { src.add(crate::at(y, src_stride, 0)) };
             // SAFETY: inside `band_sse41`'s `# Safety` contract: pointer accesses stay in the footprint the dispatcher proved, and the CPU feature is guaranteed.
-            let d = unsafe { dst.add(y * dst_stride) };
+            let d = unsafe { dst.add(crate::at(y, dst_stride, 0)) };
             // Two vectors per trip, as in `band_sse2` and `band_avx2`: the
             // body is seven instructions and the loop bookkeeping three, so
             // pairing halves the bookkeeping's share. Written one-per-trip
@@ -271,9 +271,9 @@ mod x86 {
         ];
         for y in 0..h {
             // SAFETY: inside `edge_sse2`'s `# Safety` contract: pointer accesses stay in the footprint the dispatcher proved, and the CPU feature is guaranteed.
-            let s = unsafe { src.add(y * src_stride) };
+            let s = unsafe { src.add(crate::at(y, src_stride, 0)) };
             // SAFETY: inside `edge_sse2`'s `# Safety` contract: pointer accesses stay in the footprint the dispatcher proved, and the CPU feature is guaranteed.
-            let d = unsafe { dst.add(y * dst_stride) };
+            let d = unsafe { dst.add(crate::at(y, dst_stride, 0)) };
             let nvec = w / 8;
             // Two vectors per trip: same arithmetic, but the loop's own
             // three instructions are paid once per two vectors.
@@ -374,9 +374,9 @@ mod x86 {
         let tail = w >= 8 && nvec * 8 < w;
         for y in 0..h {
             // SAFETY: inside `edge_ssse3`'s `# Safety` contract: pointer accesses stay in the footprint the dispatcher proved, and the CPU feature is guaranteed.
-            let s = unsafe { src.add(y * src_stride) };
+            let s = unsafe { src.add(crate::at(y, src_stride, 0)) };
             // SAFETY: inside `edge_ssse3`'s `# Safety` contract: pointer accesses stay in the footprint the dispatcher proved, and the CPU feature is guaranteed.
-            let d = unsafe { dst.add(y * dst_stride) };
+            let d = unsafe { dst.add(crate::at(y, dst_stride, 0)) };
             let one = |x: usize| {
                 // SAFETY: inside `edge_ssse3`'s `# Safety` contract: pointer accesses stay in the footprint the dispatcher proved, and the CPU feature is guaranteed.
                 let p = unsafe { s.add(x) };
@@ -523,9 +523,9 @@ mod x86 {
         let tail = nvec * 16 < w;
         for y in 0..h {
             // SAFETY: inside `band_avx2_impl`'s `# Safety` contract: pointer accesses stay in the footprint the dispatcher proved, and the CPU feature is guaranteed.
-            let s = unsafe { src.add(y * src_stride) };
+            let s = unsafe { src.add(crate::at(y, src_stride, 0)) };
             // SAFETY: inside `band_avx2_impl`'s `# Safety` contract: pointer accesses stay in the footprint the dispatcher proved, and the CPU feature is guaranteed.
-            let d = unsafe { dst.add(y * dst_stride) };
+            let d = unsafe { dst.add(crate::at(y, dst_stride, 0)) };
             let one = |x: usize| {
                 // SAFETY: inside `band_avx2_impl`'s `# Safety` contract: pointer accesses stay in the footprint the dispatcher proved, and the CPU feature is guaranteed.
                 let v = unsafe { _mm256_loadu_si256(s.add(x) as *const __m256i) };
@@ -590,9 +590,9 @@ mod x86 {
         let tail = nvec * 16 < w;
         for y in 0..h {
             // SAFETY: inside `edge_avx2`'s `# Safety` contract: pointer accesses stay in the footprint the dispatcher proved, and the CPU feature is guaranteed.
-            let s = unsafe { src.add(y * src_stride) };
+            let s = unsafe { src.add(crate::at(y, src_stride, 0)) };
             // SAFETY: inside `edge_avx2`'s `# Safety` contract: pointer accesses stay in the footprint the dispatcher proved, and the CPU feature is guaranteed.
-            let d = unsafe { dst.add(y * dst_stride) };
+            let d = unsafe { dst.add(crate::at(y, dst_stride, 0)) };
             let one = |x: usize| {
                 // SAFETY: inside `edge_avx2`'s `# Safety` contract: pointer accesses stay in the footprint the dispatcher proved, and the CPU feature is guaranteed.
                 let p = unsafe { s.add(x) };
@@ -638,9 +638,9 @@ mod arm {
         let sh = vdupq_n_s16(-(shift as i16));
         for y in 0..h {
             // SAFETY: inside `band_neon`'s `# Safety` contract: pointer accesses stay in the footprint the dispatcher proved, and the CPU feature is guaranteed.
-            let s = unsafe { src.add(y * src_stride) };
+            let s = unsafe { src.add(crate::at(y, src_stride, 0)) };
             // SAFETY: inside `band_neon`'s `# Safety` contract: pointer accesses stay in the footprint the dispatcher proved, and the CPU feature is guaranteed.
-            let d = unsafe { dst.add(y * dst_stride) };
+            let d = unsafe { dst.add(crate::at(y, dst_stride, 0)) };
             let nvec = w / 8;
             for i in 0..nvec {
                 let x = i * 8;
@@ -683,9 +683,9 @@ mod arm {
         let zero = vdupq_n_s16(0);
         for y in 0..h {
             // SAFETY: inside `edge_neon`'s `# Safety` contract: pointer accesses stay in the footprint the dispatcher proved, and the CPU feature is guaranteed.
-            let s = unsafe { src.add(y * src_stride) };
+            let s = unsafe { src.add(crate::at(y, src_stride, 0)) };
             // SAFETY: inside `edge_neon`'s `# Safety` contract: pointer accesses stay in the footprint the dispatcher proved, and the CPU feature is guaranteed.
-            let d = unsafe { dst.add(y * dst_stride) };
+            let d = unsafe { dst.add(crate::at(y, dst_stride, 0)) };
             let nvec = w / 8;
             for i in 0..nvec {
                 let x = i * 8;

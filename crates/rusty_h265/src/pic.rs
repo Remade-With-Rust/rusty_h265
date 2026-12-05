@@ -304,14 +304,29 @@ impl PicState {
         }
     }
 
+    // `idx4` and `ctb_of` take a luma position INSIDE the picture -- every
+    // caller derives it from a block of the picture, or (for neighbours) tests
+    // it against `width`/`height` first -- so the index is below the map's
+    // length (`w4 * h4`, `ctb_w * ctb_h`), which `with_tables` computed with
+    // overflow-checked arithmetic. Written wrapping because that bound makes
+    // overflow impossible, not tolerable (H-05): with release overflow checks
+    // on, these two helpers are inlined into every per-block step of the
+    // decoder and each carried a checked multiply and add. The
+    // `debug_assert!`s are the proof's premise, checked in debug and fuzz
+    // builds; the slice index at every use still bounds-checks the result.
     #[inline]
     pub fn idx4(&self, x: usize, y: usize) -> usize {
-        (y >> 2) * self.w4 + (x >> 2)
+        debug_assert!((x >> 2) < self.w4 && (y >> 2) < self.h4, "idx4({x}, {y}) outside {}x{} 4x4 blocks", self.w4, self.h4);
+        (y >> 2).wrapping_mul(self.w4).wrapping_add(x >> 2)
     }
 
     #[inline]
     pub fn ctb_of(&self, x: usize, y: usize) -> usize {
-        (y >> self.log2_ctb) * self.ctb_w + (x >> self.log2_ctb)
+        debug_assert!((x >> self.log2_ctb) < self.ctb_w && (y >> self.log2_ctb) < self.ctb_h, "ctb_of({x}, {y}) outside the picture");
+        // `log2_ctb` is 4..=6 (SPS range check), so `wrapping_shr` is the plain
+        // shift without the shift-amount check.
+        let s = self.log2_ctb as u32;
+        y.wrapping_shr(s).wrapping_mul(self.ctb_w).wrapping_add(x.wrapping_shr(s))
     }
 
     /// §6.4.1 availability, split: everything about the current block.
@@ -389,9 +404,12 @@ impl PicState {
     pub fn fill4_with<T: Copy>(map: &mut [T], w4: usize, x: usize, y: usize, w: usize, h: usize, f: impl Fn(&mut T)) {
         let (x0, y0) = (x >> 2, y >> 2);
         let (x1, y1) = ((x + w).div_ceil(4), (y + h).div_ceil(4));
+        // The rectangle is inside the picture, so every row offset is below
+        // `map.len()` (see `idx4` for why this is wrapping, H-05).
+        debug_assert!(x1 <= w4 && y1.checked_mul(w4).is_some_and(|n| n <= map.len()), "fill4_with rectangle outside the map");
         for yy in y0..y1 {
-            let r = yy * w4;
-            for c in &mut map[r + x0..r + x1] {
+            let r = yy.wrapping_mul(w4);
+            for c in &mut map[r.wrapping_add(x0)..r.wrapping_add(x1)] {
                 f(c);
             }
         }
@@ -430,9 +448,12 @@ impl PicState {
                 }
             }};
         }
+        // The rectangle is inside the picture, so every row offset is below
+        // `map.len()` (see `idx4` for why this is wrapping, H-05).
+        debug_assert!(x1 <= w4 && y1.checked_mul(w4).is_some_and(|n| n <= map.len()), "fill4 rectangle outside the map");
         for yy in y0..y1 {
-            let r = yy * w4;
-            let row = &mut map[r + x0..r + x1];
+            let r = yy.wrapping_mul(w4);
+            let row = &mut map[r.wrapping_add(x0)..r.wrapping_add(x1)];
             match row.len() {
                 1 => put!(row, 1),
                 2 => put!(row, 2),

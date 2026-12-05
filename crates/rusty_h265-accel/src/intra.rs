@@ -46,7 +46,7 @@ fn angular_scalar(dst: &mut [u16], dst_stride: usize, n: usize, refb: &[i16], of
         let pos = (i as i32 + 1) * angle;
         let iidx = pos >> 5;
         let ifact = pos & 31;
-        let base = (off as i32 + iidx + 1) as usize;
+        let base = off.checked_add_signed(iidx as isize + 1).expect("angular reference index below the slice");
         let row = &mut dst[i * dst_stride..];
         if ifact == 0 {
             for j in 0..n {
@@ -94,7 +94,7 @@ fn angular_t_scalar(dst: &mut [u16], dst_stride: usize, n: usize, refb: &[i16], 
         let pos = (i as i32 + 1) * angle;
         let iidx = pos >> 5;
         let ifact = pos & 31;
-        let base = (off as i32 + iidx + 1) as usize;
+        let base = off.checked_add_signed(iidx as isize + 1).expect("angular reference index below the slice");
         for j in 0..n {
             let a = refb[base + j] as i32;
             let v = if ifact == 0 {
@@ -213,12 +213,12 @@ mod x86 {
     #[target_feature(enable = "sse2")]
     pub unsafe fn angular_sse2(dst: *mut u16, dst_stride: usize, n: usize, refb: *const i16, off: usize, angle: i32) {
         for i in 0..n {
-            let pos = (i as i32 + 1) * angle;
+            let pos = ((i + 1) as i32).wrapping_mul(angle);
             let iidx = pos >> 5;
             let ifact = pos & 31;
-            let base = (off as i32 + iidx + 1) as usize;
+            let base = off.wrapping_add_signed(iidx as isize + 1);
             // SAFETY: inside `angular_sse2`'s `# Safety` contract: pointer accesses stay in the footprint the dispatcher proved, and the CPU feature is guaranteed.
-            let row = unsafe { dst.add(i * dst_stride) };
+            let row = unsafe { dst.add(crate::at(i, dst_stride, 0)) };
             // SAFETY: inside `angular_sse2`'s `# Safety` contract: pointer accesses stay in the footprint the dispatcher proved, and the CPU feature is guaranteed.
             let src = unsafe { refb.add(base) };
             // Route: a whole-sample angle needs no filter at all, only a copy.
@@ -266,10 +266,11 @@ mod x86 {
             // SAFETY: inside `planar_sse2`'s `# Safety` contract: pointer accesses stay in the footprint the dispatcher proved, and the CPU feature is guaranteed.
             let l = unsafe { *left.add(y) } as i32;
             let k = _mm_set1_epi32((n - 1 - y) as i32);
-            let c = _mm_set1_epi32((y as i32 + 1) * ln + n as i32);
+            // `y < n <= 32` and `ln` is an `i16` sample: exact in `i32` (H-05).
+            let c = _mm_set1_epi32(((y + 1) as i32).wrapping_mul(ln).wrapping_add(n as i32));
             let w = _mm_set1_epi32((l & 0xffff) | (tn << 16));
             // SAFETY: inside `planar_sse2`'s `# Safety` contract: pointer accesses stay in the footprint the dispatcher proved, and the CPU feature is guaranteed.
-            let row = unsafe { dst.add(y * dst_stride) };
+            let row = unsafe { dst.add(crate::at(y, dst_stride, 0)) };
             // Two vectors per store, for the same reason the AVX2 twin pairs:
             // four `i32` lanes only HALF-fill a 128-bit store, so one vector per
             // trip paid a `packs` and a half-width `storel` for every four
@@ -400,12 +401,12 @@ mod x86 {
     #[target_feature(enable = "avx2")]
     pub unsafe fn angular_avx2(dst: *mut u16, dst_stride: usize, n: usize, refb: *const i16, off: usize, angle: i32) {
         for i in 0..n {
-            let pos = (i as i32 + 1) * angle;
+            let pos = ((i + 1) as i32).wrapping_mul(angle);
             let iidx = pos >> 5;
             let ifact = pos & 31;
-            let base = (off as i32 + iidx + 1) as usize;
+            let base = off.wrapping_add_signed(iidx as isize + 1);
             // SAFETY: inside `angular_avx2`'s `# Safety` contract: pointer accesses stay in the footprint the dispatcher proved, and the CPU feature is guaranteed.
-            let row = unsafe { dst.add(i * dst_stride) };
+            let row = unsafe { dst.add(crate::at(i, dst_stride, 0)) };
             // SAFETY: inside `angular_avx2`'s `# Safety` contract: pointer accesses stay in the footprint the dispatcher proved, and the CPU feature is guaranteed.
             let src = unsafe { refb.add(base) };
             crate::census::route(ifact == 0, &crate::census::RT_INTRA_ANG_COPY, &crate::census::RT_INTRA_ANG_ROW);
@@ -459,10 +460,11 @@ mod x86 {
             // SAFETY: inside `planar_avx2`'s `# Safety` contract: pointer accesses stay in the footprint the dispatcher proved, and the CPU feature is guaranteed.
             let l = unsafe { *left.add(y) } as i32;
             let k = _mm256_set1_epi32((n - 1 - y) as i32);
-            let c = _mm256_set1_epi32((y as i32 + 1) * ln + n as i32);
+            // `y < n <= 32` and `ln` is an `i16` sample: exact in `i32` (H-05).
+            let c = _mm256_set1_epi32(((y + 1) as i32).wrapping_mul(ln).wrapping_add(n as i32));
             let w = _mm256_set1_epi32((l & 0xffff) | (tn << 16));
             // SAFETY: inside `planar_avx2`'s `# Safety` contract: pointer accesses stay in the footprint the dispatcher proved, and the CPU feature is guaranteed.
-            let row = unsafe { dst.add(y * dst_stride) };
+            let row = unsafe { dst.add(crate::at(y, dst_stride, 0)) };
             // The narrowing is the reason to pair here rather than the loop
             // bookkeeping: eight `i32` lanes only half-fill a 256-bit store, so
             // one vector per trip pays a `packs`, a `permute` and a half-width
@@ -521,7 +523,7 @@ mod x86 {
         let nvec = n / 8;
         for y in 0..n {
             // SAFETY: inside `dc_fill_sse2`'s `# Safety` contract: pointer accesses stay in the footprint the dispatcher proved, and the CPU feature is guaranteed.
-            let row = unsafe { dst.add(y * dst_stride) };
+            let row = unsafe { dst.add(crate::at(y, dst_stride, 0)) };
             for i in 0..nvec {
                 // SAFETY: inside `dc_fill_sse2`'s `# Safety` contract: pointer accesses stay in the footprint the dispatcher proved, and the CPU feature is guaranteed.
                 unsafe { _mm_storeu_si128(row.add(i * 8) as *mut __m128i, v) };
@@ -556,7 +558,7 @@ mod x86 {
         let nvec = n / 16;
         for y in 0..n {
             // SAFETY: inside `dc_fill_avx2`'s `# Safety` contract: pointer accesses stay in the footprint the dispatcher proved, and the CPU feature is guaranteed.
-            let row = unsafe { dst.add(y * dst_stride) };
+            let row = unsafe { dst.add(crate::at(y, dst_stride, 0)) };
             for i in 0..nvec {
                 // SAFETY: inside `dc_fill_avx2`'s `# Safety` contract: pointer accesses stay in the footprint the dispatcher proved, and the CPU feature is guaranteed.
                 unsafe { _mm256_storeu_si256(row.add(i * 16) as *mut __m256i, v) };
@@ -589,11 +591,11 @@ mod x86 {
             let mut j0 = 0usize;
             while j0 + 16 <= n {
                 for k in 0..8 {
-                    let pos = ((i0 + k) as i32 + 1) * angle;
+                    let pos = ((i0 + k + 1) as i32).wrapping_mul(angle);
                     let iidx = pos >> 5;
                     let ifact = pos & 31;
                     // SAFETY: inside `angular_t_avx2`'s `# Safety` contract: pointer accesses stay in the footprint the dispatcher proved, and the CPU feature is guaranteed.
-                    let src = unsafe { refb.add((off as i32 + iidx + 1) as usize + j0) };
+                    let src = unsafe { refb.add(off.wrapping_add_signed(iidx as isize + 1).wrapping_add(j0)) };
                     // SAFETY: inside `angular_t_avx2`'s `# Safety` contract: pointer accesses stay in the footprint the dispatcher proved, and the CPU feature is guaranteed.
                     let row = unsafe { strip.as_mut_ptr().add(k * 16) };
                     if ifact == 0 {
@@ -606,7 +608,7 @@ mod x86 {
                 }
                 // SAFETY: both tiles lie inside the n x n block.
                 unsafe {
-                    tile8x2_avx2(dst.add(j0 * dst_stride + i0), dst.add((j0 + 8) * dst_stride + i0), dst_stride, strip.as_ptr(), 16);
+                    tile8x2_avx2(dst.add(crate::at(j0, dst_stride, i0)), dst.add(crate::at(j0 + 8, dst_stride, i0)), dst_stride, strip.as_ptr(), 16);
                 }
                 j0 += 16;
             }
@@ -624,7 +626,7 @@ mod x86 {
         let mut r = [_mm_setzero_si128(); 8];
         for (k, slot) in r.iter_mut().enumerate() {
             // SAFETY: inside `tile8_sse2`'s `# Safety` contract: pointer accesses stay in the footprint the dispatcher proved, and the CPU feature is guaranteed.
-            *slot = unsafe { _mm_loadu_si128(src.add(k * src_stride) as *const __m128i) };
+            *slot = unsafe { _mm_loadu_si128(src.add(crate::at(k, src_stride, 0)) as *const __m128i) };
         }
         let a: [__m128i; 8] = [
             _mm_unpacklo_epi16(r[0], r[1]),
@@ -658,7 +660,7 @@ mod x86 {
         ];
         for (k, v) in out.iter().enumerate() {
             // SAFETY: inside `tile8_sse2`'s `# Safety` contract: pointer accesses stay in the footprint the dispatcher proved, and the CPU feature is guaranteed.
-            unsafe { _mm_storeu_si128(dst.add(k * dst_stride) as *mut __m128i, *v) };
+            unsafe { _mm_storeu_si128(dst.add(crate::at(k, dst_stride, 0)) as *mut __m128i, *v) };
         }
     }
 
@@ -682,7 +684,7 @@ mod x86 {
         let mut r = [_mm256_setzero_si256(); 8];
         for (k, slot) in r.iter_mut().enumerate() {
             // SAFETY: inside `tile8x2_avx2`'s `# Safety` contract: pointer accesses stay in the footprint the dispatcher proved, and the CPU feature is guaranteed.
-            *slot = unsafe { _mm256_loadu_si256(src.add(k * src_stride) as *const __m256i) };
+            *slot = unsafe { _mm256_loadu_si256(src.add(crate::at(k, src_stride, 0)) as *const __m256i) };
         }
         let a: [__m256i; 8] = [
             _mm256_unpacklo_epi16(r[0], r[1]),
@@ -717,8 +719,8 @@ mod x86 {
         for (k, v) in out.iter().enumerate() {
             // SAFETY: inside `tile8x2_avx2`'s `# Safety` contract: pointer accesses stay in the footprint the dispatcher proved, and the CPU feature is guaranteed.
             unsafe {
-                _mm_storeu_si128(dst_a.add(k * dst_stride) as *mut __m128i, _mm256_castsi256_si128(*v));
-                _mm_storeu_si128(dst_b.add(k * dst_stride) as *mut __m128i, _mm256_extracti128_si256(*v, 1));
+                _mm_storeu_si128(dst_a.add(crate::at(k, dst_stride, 0)) as *mut __m128i, _mm256_castsi256_si128(*v));
+                _mm_storeu_si128(dst_b.add(crate::at(k, dst_stride, 0)) as *mut __m128i, _mm256_extracti128_si256(*v, 1));
             }
         }
     }
@@ -733,7 +735,7 @@ mod x86 {
             for i in 0..n {
                 for j in 0..n {
                     // SAFETY: inside `transpose_sse2`'s `# Safety` contract: pointer accesses stay in the footprint the dispatcher proved, and the CPU feature is guaranteed.
-                    unsafe { *dst.add(j * dst_stride + i) = *src.add(i * src_stride + j) };
+                    unsafe { *dst.add(crate::at(j, dst_stride, i)) = *src.add(crate::at(i, src_stride, j)) };
                 }
             }
             return;
@@ -743,7 +745,7 @@ mod x86 {
             let mut j = 0usize;
             while j < n {
                 // SAFETY: both tiles are inside the n x n blocks.
-                unsafe { tile8_sse2(dst.add(j * dst_stride + i), dst_stride, src.add(i * src_stride + j), src_stride) };
+                unsafe { tile8_sse2(dst.add(crate::at(j, dst_stride, i)), dst_stride, src.add(crate::at(i, src_stride, j)), src_stride) };
                 j += 8;
             }
             i += 8;
@@ -770,11 +772,11 @@ mod x86 {
             let mut rows = [_mm_setzero_si128(); 4];
             let mut tmp = [0u16; 8];
             for (i, slot) in rows.iter_mut().enumerate() {
-                let pos = (i as i32 + 1) * angle;
+                let pos = ((i + 1) as i32).wrapping_mul(angle);
                 let iidx = pos >> 5;
                 let ifact = pos & 31;
                 // SAFETY: inside `angular_t_sse2`'s `# Safety` contract: pointer accesses stay in the footprint the dispatcher proved, and the CPU feature is guaranteed.
-                let src = unsafe { refb.add((off as i32 + iidx + 1) as usize) };
+                let src = unsafe { refb.add(off.wrapping_add_signed(iidx as isize + 1)) };
                 if ifact == 0 {
                     // SAFETY: inside `angular_t_sse2`'s `# Safety` contract: pointer accesses stay in the footprint the dispatcher proved, and the CPU feature is guaranteed.
                     *slot = unsafe { _mm_loadl_epi64(src as *const __m128i) };
@@ -793,18 +795,18 @@ mod x86 {
             unsafe {
                 _mm_storel_epi64(dst as *mut __m128i, lo);
                 _mm_storel_epi64(dst.add(dst_stride) as *mut __m128i, _mm_unpackhi_epi64(lo, lo));
-                _mm_storel_epi64(dst.add(2 * dst_stride) as *mut __m128i, hi);
-                _mm_storel_epi64(dst.add(3 * dst_stride) as *mut __m128i, _mm_unpackhi_epi64(hi, hi));
+                _mm_storel_epi64(dst.add(crate::at(2, dst_stride, 0)) as *mut __m128i, hi);
+                _mm_storel_epi64(dst.add(crate::at(3, dst_stride, 0)) as *mut __m128i, _mm_unpackhi_epi64(hi, hi));
             }
             return;
         }
         if n < 8 {
             for i in 0..n {
-                let pos = (i as i32 + 1) * angle;
+                let pos = ((i + 1) as i32).wrapping_mul(angle);
                 let iidx = pos >> 5;
                 let ifact = pos & 31;
                 // SAFETY: inside `angular_t_sse2`'s `# Safety` contract: pointer accesses stay in the footprint the dispatcher proved, and the CPU feature is guaranteed.
-                let src = unsafe { refb.add((off as i32 + iidx + 1) as usize) };
+                let src = unsafe { refb.add(off.wrapping_add_signed(iidx as isize + 1)) };
                 for j in 0..n {
                     // SAFETY: inside `angular_t_sse2`'s `# Safety` contract: pointer accesses stay in the footprint the dispatcher proved, and the CPU feature is guaranteed.
                     let a = unsafe { *src.add(j) } as i32;
@@ -816,7 +818,7 @@ mod x86 {
                         ((32 - ifact) * a + ifact * b + 16) >> 5
                     };
                     // SAFETY: inside `angular_t_sse2`'s `# Safety` contract: pointer accesses stay in the footprint the dispatcher proved, and the CPU feature is guaranteed.
-                    unsafe { *dst.add(j * dst_stride + i) = v as u16 };
+                    unsafe { *dst.add(crate::at(j, dst_stride, i)) = v as u16 };
                 }
             }
             return;
@@ -827,11 +829,11 @@ mod x86 {
             let mut j0 = 0usize;
             while j0 < n {
                 for k in 0..8 {
-                    let pos = ((i0 + k) as i32 + 1) * angle;
+                    let pos = ((i0 + k + 1) as i32).wrapping_mul(angle);
                     let iidx = pos >> 5;
                     let ifact = pos & 31;
                     // SAFETY: inside `angular_t_sse2`'s `# Safety` contract: pointer accesses stay in the footprint the dispatcher proved, and the CPU feature is guaranteed.
-                    let src = unsafe { refb.add((off as i32 + iidx + 1) as usize + j0) };
+                    let src = unsafe { refb.add(off.wrapping_add_signed(iidx as isize + 1).wrapping_add(j0)) };
                     // SAFETY: inside `angular_t_sse2`'s `# Safety` contract: pointer accesses stay in the footprint the dispatcher proved, and the CPU feature is guaranteed.
                     let row = unsafe { tile.as_mut_ptr().add(k * 8) };
                     if ifact == 0 {
@@ -843,7 +845,7 @@ mod x86 {
                     }
                 }
                 // SAFETY: the tile is 8x8 and lands inside the n x n block.
-                unsafe { tile8_sse2(dst.add(j0 * dst_stride + i0), dst_stride, tile.as_ptr(), 8) };
+                unsafe { tile8_sse2(dst.add(crate::at(j0, dst_stride, i0)), dst_stride, tile.as_ptr(), 8) };
                 j0 += 8;
             }
             i0 += 8;
@@ -860,12 +862,12 @@ mod arm {
     #[target_feature(enable = "neon")]
     pub unsafe fn angular_neon(dst: *mut u16, dst_stride: usize, n: usize, refb: *const i16, off: usize, angle: i32) {
         for i in 0..n {
-            let pos = (i as i32 + 1) * angle;
+            let pos = ((i + 1) as i32).wrapping_mul(angle);
             let iidx = pos >> 5;
             let ifact = pos & 31;
-            let base = (off as i32 + iidx + 1) as usize;
+            let base = off.wrapping_add_signed(iidx as isize + 1);
             // SAFETY: inside `angular_neon`'s `# Safety` contract: pointer accesses stay in the footprint the dispatcher proved, and the CPU feature is guaranteed.
-            let row = unsafe { dst.add(i * dst_stride) };
+            let row = unsafe { dst.add(crate::at(i, dst_stride, 0)) };
             // SAFETY: inside `angular_neon`'s `# Safety` contract: pointer accesses stay in the footprint the dispatcher proved, and the CPU feature is guaranteed.
             let src = unsafe { refb.add(base) };
             if ifact == 0 {
@@ -916,6 +918,17 @@ mod arm {
 /// in `-32..=32`; outside it, or with `off` too small for the angle, the kernel
 /// would read before the slice -- found by the dispatcher soundness sweep under
 /// the address sanitizer (the upper end was already checked).
+///
+/// It is also the proof behind the kernels' per-row index arithmetic, which is
+/// written `wrapping_*` because these bounds make overflow impossible (H-05:
+/// release overflow checks are on, and this runs per predicted row): with
+/// `n <= 32` and `|angle| <= 32`, `pos = (i + 1) * angle` stays within
+/// `+-33 * 32`, so `iidx = pos >> 5` is within `+-33`, and the reference index
+/// `off + iidx + 1` is at least `off + ((n * angle) >> 5) + 1 >= 1` (checked
+/// here) and at most `off + n + 1` (inside `refb`, checked by the caller).
+/// The index is formed in `usize` from `off`, never through `off as i32`,
+/// which truncated an `off` above `i32::MAX` -- a pointer out of the slice
+/// from a safe call, for a caller with a reference buffer over 4 GiB.
 fn angle_footprint_ok(n: usize, off: usize, angle: i32) -> bool {
     (-32..=32).contains(&angle) && i64::try_from(off).is_ok_and(|o| o + ((n as i64 * i64::from(angle)) >> 5) >= 0)
 }
